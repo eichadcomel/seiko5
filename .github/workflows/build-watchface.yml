@@ -1,157 +1,24 @@
-name: Build Xiaomi Watch S5 Seiko 5 Pro
+name: Check Official Analog Lua Syntax
 
 on:
   push:
     branches: [ main, master ]
 
 jobs:
-  build:
+  inspect:
     runs-on: windows-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download latest m0tral/EasyFace Gen2 Compiler
+      - name: Clone & print AnalogTime sample
         shell: pwsh
         run: |
-          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/m0tral/EasyFace/releases/latest"
-          $asset = $release.assets | Where-Object { $_.name -match "EasyFace.*zip$" -or $_.name -match "Compiler.*zip$" } | Select-Object -First 1
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile easyface.zip
-          Expand-Archive -Path easyface.zip -DestinationPath easyface -Force
-
-      - name: Build Seiko 5 Orange PRO (Real PNG dial + rotating hands)
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          function Resize-Png($src, $dst, $w, $h) {
-            $s = [System.Drawing.Image]::FromFile((Resolve-Path $src).Path)
-            $b = New-Object System.Drawing.Bitmap($w, $h)
-            $g = [System.Drawing.Graphics]::FromImage($b)
-            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-            $g.DrawImage($s, 0, 0, $w, $h)
-            $g.Dispose(); $s.Dispose()
-            $b.Save($dst, [System.Drawing.Imaging.ImageFormat]::Png)
-            $b.Dispose()
+          git clone --depth 1 https://github.com/m0tral/MiWatchLuaWatchfaces.git s
+          Write-Host "=== FOLDERS ==="
+          Get-ChildItem s -Recurse -Depth 2 | Select-Object FullName
+          $dir = "s\MiBand8Pro"
+          Write-Host "=== MiBand8Pro files ==="
+          Get-ChildItem $dir -Recurse | Select-Object FullName | Select-Object -First 40
+          $lua = Get-ChildItem $dir -Recurse -Filter "main.lua" | Where-Object { $_.FullName -match "Analog" } | Select-Object -First 1
+          if ($lua) {
+            Write-Host "=== $($lua.FullName) ==="
+            Get-Content $lua.FullName | Select-Object -First 100
           }
-
-          $compiler = Get-ChildItem -Path easyface -Recurse -Include "Compiler.exe","compile.exe" | Select-Object -First 1
-          New-Item -ItemType Directory -Force -Path "lua_proj\app\lua" | Out-Null
-          New-Item -ItemType Directory -Force -Path "lua_proj\app\images" | Out-Null
-          New-Item -ItemType Directory -Force -Path "lua_proj\images" | Out-Null
-          New-Item -ItemType Directory -Force -Path "lua_proj\output" | Out-Null
-          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
-
-          # Copy crisp 466x466 Seiko 5 PNG assets into Lua app/images
-          Copy-Item "images\dial_466.png"    "lua_proj\app\images\dial.png" -Force
-          Copy-Item "images\hand_hour.png"   "lua_proj\app\images\hour.png" -Force
-          Copy-Item "images\hand_minute.png" "lua_proj\app\images\min.png"  -Force
-          Copy-Item "images\hand_second.png" "lua_proj\app\images\sec.png"  -Force
-          Resize-Png "images\preview.png"    "lua_proj\images\preview.png" 464 464
-
-          $luaCode = @'
-          local lvgl = require("lvgl")
-
-          local W = lvgl.HOR_RES()
-          local H = lvgl.VER_RES()
-          local CX = math.floor(W / 2)
-          local CY = math.floor(H / 2)
-          local IMG = (SCRIPT_PATH or "") .. "/images/"
-          local DAYS = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" }
-
-          local scr = lvgl.Object(nil, {
-            w = W, h = H,
-            bg_color = 0xE85D04,
-            bg_opa = lvgl.OPA(100),
-            border_width = 0,
-            pad_all = 0
-          })
-          scr:clear_flag(lvgl.FLAG.SCROLLABLE)
-
-          -- Real 466x466 SRPD59 sunburst orange dial image
-          local dial = lvgl.Image(scr, {
-            src = IMG .. "dial.png",
-            x = CX - 233, y = CY - 233
-          })
-
-          -- Crisp centered Day-Date text inside the 3 o'clock white window
-          local dayLbl = lvgl.Label(scr, {
-            text = "WED",
-            text_color = 0x16181C,
-            x = CX + 56, y = CY - 10, w = 58,
-            text_align = lvgl.ALIGN.CENTER
-          })
-          local dateLbl = lvgl.Label(scr, {
-            text = "30",
-            text_color = 0x16181C,
-            x = CX + 122, y = CY - 10, w = 36,
-            text_align = lvgl.ALIGN.CENTER
-          })
-
-          -- Real silver Seiko 5 hands rotated natively by LVGL (angle is in 0.1 deg!)
-          local hourImg = lvgl.Image(scr, {
-            src = IMG .. "hour.png",
-            x = CX - 233, y = CY - 233,
-            pivot = { x = 233, y = 233 }
-          })
-          local minImg = lvgl.Image(scr, {
-            src = IMG .. "min.png",
-            x = CX - 233, y = CY - 233,
-            pivot = { x = 233, y = 233 }
-          })
-          local secImg = lvgl.Image(scr, {
-            src = IMG .. "sec.png",
-            x = CX - 233, y = CY - 233,
-            pivot = { x = 233, y = 233 }
-          })
-
-          local function update()
-            local t = os.date("*t")
-            local sec = t.sec or 0
-            local min = t.min or 0
-            local hr  = (t.hour or 0) % 12
-            local wday = t.wday or 1
-            local day = t.day or 1
-
-            pcall(function() hourImg:set({ angle = math.floor((hr * 30 + min * 0.5) * 10) }) end)
-            pcall(function() minImg:set({  angle = math.floor((min * 6 + sec * 0.1) * 10) }) end)
-            pcall(function() secImg:set({  angle = math.floor((sec * 6) * 10) }) end)
-
-            pcall(function() dayLbl:set({ text = DAYS[wday] or "WED" }) end)
-            pcall(function() dateLbl:set({ text = string.format("%02d", day) }) end)
-            if wday == 1 then
-              pcall(function() dayLbl:set({ text_color = 0xCD2020 }) end)
-            elseif wday == 7 then
-              pcall(function() dayLbl:set({ text_color = 0x1858C4 }) end)
-            else
-              pcall(function() dayLbl:set({ text_color = 0x16181C }) end)
-            end
-          end
-
-          update()
-          -- Safe timer registration (supports both lvgl.Timer and lvgl.timer.create)
-          local ok = pcall(function() lvgl.Timer(update, 1000) end)
-          if not ok then
-            pcall(function() lvgl.timer.create(update, 1000) end)
-          end
-          '@
-          Set-Content -Path "lua_proj\app\lua\main.lua" -Value $luaCode -Encoding UTF8
-
-          $fprj462 = @"
-          <?xml version="1.0" encoding="utf-8" ?>
-          <FaceProject DeviceType="462">
-            <Screen Title="Seiko 5 Orange Pro" Bitmap="preview.png">
-              <Widget Shape="34" Name="app_lua%2Fmain.lua" X="0" Y="0" Width="466" Height="466" Alpha="0" />
-            </Screen>
-          </FaceProject>
-          "@
-          Set-Content -Path "lua_proj\seiko_pro.fprj" -Value $fprj462 -Encoding UTF8
-          & $compiler.FullName -b (Resolve-Path "lua_proj\seiko_pro.fprj").Path (Resolve-Path "lua_proj\output").Path "Seiko5_Orange_PRO_462.face" "905930462"
-
-          Get-ChildItem -Path "lua_proj\output" -Include "*.face","*.bin" -Recurse | Copy-Item -Destination dist -Force -ErrorAction SilentlyContinue
-          Get-ChildItem -Path dist
-
-      - name: Upload Seiko 5 Pro watchface
-        uses: actions/upload-artifact@v4
-        with:
-          name: Seiko5_Orange_PRO
-          path: dist/
