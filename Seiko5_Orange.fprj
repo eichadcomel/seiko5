@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  Seiko 5 Sports Orange (SRPD59-inspired) Day-Date Watchface
+  Resolution: 466 x 466 (Xiaomi Watch S5 41mm)
+  Note: Verify DeviceType inside m0tral/EasyFace GUI or GitHub Actions logs if
+  your EasyFace release uses a different numeric ID for Mi Watch S5.
+-->
+<FaceProject DeviceType="WATCH_S5_ID">
+  <Screen Title="Seiko 5 Orange" Bitmap="preview.png">
+    <!-- Edge-to-edge sunburst orange dial (no outer bezel, no empty subdials) -->
+    <Widget Shape="30" Name="DialBG" X="0" Y="0" Width="466" Height="466" Alpha="255" Visible_Src="0" Bitmap="dial_466.png" />
+
+    <!-- Day of Week at 3 o'clock left slot (SUN=red, MON-FRI=black, SAT=blue) -->
+    <Widget Shape="31" Name="DayOfWeek" X="289" Y="218" Width="62" Height="30" Alpha="255" Visible_Src="0" Index_Src="1011" BitmapList="day_0.png|day_1.png|day_2.png|day_3.png|day_4.png|day_5.png|day_6.png" />
+
+    <!-- Date of Month (2-digit) at 3 o'clock right slot -->
+    <Widget Shape="32" Name="DateDay" X="354" Y="218" Width="38" Height="30" Alpha="255" Digits="2" Alignment="1" Spacing="0" Blanking="0" Visible_Src="0" Value_Src="1012" BitmapList="date_0.png|date_1.png|date_2.png|date_3.png|date_4.png|date_5.png|date_6.png|date_7.png|date_8.png|date_9.png" />
+
+    <!-- Clean 3-hand analog stack (no GMT hand) -->
+    <Widget Shape="27" Name="HourHand" X="233" Y="233" Width="466" Height="466" Alpha="255" Visible_Src="0" Angle_Src="0811" Bitmap="hand_hour.png" />
+    <Widget Shape="27" Name="MinuteHand" X="233" Y="233" Width="466" Height="466" Alpha="255" Visible_Src="0" Angle_Src="0911" Bitmap="hand_minute.png" />
+    <Widget Shape="27" Name="SecondHand" X="233" Y="233" Width="466" Height="466" Alpha="255" Visible_Src="0" Angle_Src="1011" Bitmap="hand_second.png" />
+  </Screen>
+</FaceProject>
