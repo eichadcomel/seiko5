@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       device_type:
-        description: 'EasyFace DeviceType ID (default: 362 for 466x466 Watch S-series test)'
+        description: 'EasyFace DeviceType ID (default: 362 for 466x466 Watch S-series)'
         required: false
         default: '362'
 
@@ -25,6 +25,24 @@ jobs:
           Write-Host "Downloading $($asset.name)..."
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile easyface.zip
           Expand-Archive -Path easyface.zip -DestinationPath easyface -Force
+
+      - name: Resize preview.png to 464x464
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $srcPath = (Resolve-Path "images/preview.png").Path
+          $tmpPath = "$srcPath.tmp.png"
+          $src = [System.Drawing.Image]::FromFile($srcPath)
+          $bmp = New-Object System.Drawing.Bitmap(464, 464)
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+          $g.DrawImage($src, 0, 0, 464, 464)
+          $g.Dispose()
+          $src.Dispose()
+          $bmp.Save($tmpPath, [System.Drawing.Imaging.ImageFormat]::Png)
+          $bmp.Dispose()
+          Move-Item -Force $tmpPath $srcPath
+          Write-Host "Resized preview.png to 464x464!"
 
       - name: Set numeric DeviceType
         shell: pwsh
