@@ -1,4 +1,4 @@
-name: Build Seiko 5 Orange AUTO + Inspect AOD.fprj
+name: Build Seiko 5 Orange AUTO + Lume AOD
 
 on:
   push:
@@ -19,37 +19,27 @@ jobs:
       - name: Download EasyFace & Official MiWatchLuaWatchfaces
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path easyface, dist, output | Out-Null
+          New-Item -ItemType Directory -Force -Path easyface, dist, output, proj\output | Out-Null
           Invoke-WebRequest -Uri "https://github.com/m0tral/EasyFace/releases/download/v4.51/EasyFace_Gen2_CompilerV451.zip" -OutFile "easyface.zip"
           Expand-Archive -Path "easyface.zip" -DestinationPath "easyface" -Force
           git clone --depth 1 https://github.com/m0tral/MiWatchLuaWatchfaces.git s
 
-      - name: Inspect official AOD.fprj files
-        shell: pwsh
-        run: |
-          Get-ChildItem -Path s -Recurse -Filter "AOD.fprj" | ForEach-Object {
-            Write-Host "=== $($_.FullName) ==="
-            Get-Content $_.FullName
-          }
-
-      - name: Build Seiko 5 Orange AUTO (.face)
+      - name: Build Seiko 5 Orange AUTO + Custom Lume AOD (.face)
         shell: pwsh
         run: |
           python -m pip install -q pillow
-          New-Item -ItemType Directory -Force -Path proj\app\lua, proj\images, output | Out-Null
+          New-Item -ItemType Directory -Force -Path proj\app\lua, proj\images, proj\output, proj\AOD\images, output | Out-Null
 
           $script = @'
-          import os, struct
-          from PIL import Image
+          import os, math, struct
+          from PIL import Image, ImageDraw, ImageFont
 
           ref_path = r"s\MiBand8Pro\AnalogTime\app\lua\img_0001.bin"
           with open(ref_path, "rb") as f:
               ref = f.read(4)
           header_val = struct.unpack("<I", ref)[0]
           cf = header_val & 0x1F
-          w_ref = (header_val >> 10) & 0x7FF
-          h_ref = (header_val >> 21) & 0x7FF
-          print(f"REF HEADER: cf={cf}, w={w_ref}, h={h_ref}, raw={ref.hex()}")
+          print(f"REF HEADER: cf={cf}, raw={ref.hex()}")
 
           def png_to_lvgl_bin(src_png, dst_bin, cf_val):
               im = Image.open(src_png).convert("RGBA")
@@ -70,7 +60,7 @@ jobs:
                           out.extend((b, g, r, a))
               with open(dst_bin, "wb") as f:
                   f.write(out)
-              print(f"Wrote {dst_bin} ({w}x{h}, {len(out)} bytes)")
+              print(f"Wrote {dst_bin} ({w}x{h})")
 
           png_to_lvgl_bin(r"images\dial_466.png", r"proj\app\lua\dial_466.bin", cf)
           png_to_lvgl_bin(r"images\hand_hour.png", r"proj\app\lua\hand_hour.bin", cf)
@@ -80,6 +70,102 @@ jobs:
           prev = Image.open(r"images\preview.png").convert("RGBA").resize((464, 464), Image.LANCZOS)
           prev.save(r"proj\images\preview.png")
 
+          # --- Build Pure-Black Seiko 5 Lume AOD assets ---
+          def load_font(size, bold=False):
+              candidates = [
+                  r"C:\Windows\Fonts\segoeuib.ttf" if bold else r"C:\Windows\Fonts\segoeuil.ttf",
+                  r"C:\Windows\Fonts\arialbd.ttf" if bold else r"C:\Windows\Fonts\arial.ttf",
+              ]
+              for p in candidates:
+                  if os.path.exists(p):
+                      return ImageFont.truetype(p, size)
+              return ImageFont.load_default()
+
+          # 2x supersampled black AOD dial with Seiko 5 lume markers
+          S = 932
+          cx, cy = S // 2, S // 2
+          aod = Image.new("RGBA", (S, S), (0, 0, 0, 255))
+          d = ImageDraw.Draw(aod)
+          lume = (205, 225, 210, 255)
+          orange_dim = (210, 95, 25, 255)
+
+          for i in range(60):
+              ang = math.radians(i * 6 - 90)
+              if i % 5 == 0:
+                  if i == 0:
+                      # 12 o'clock inverted triangle (Seiko 5 icon)
+                      p1 = (cx + math.cos(ang) * 355, cy + math.sin(ang) * 355)
+                      p2 = (cx - 28, cy - 418)
+                      p3 = (cx + 28, cy - 418)
+                      d.polygon([p1, p2, p3], fill=orange_dim)
+                  elif i in (15, 30, 45):
+                      x0, y0 = cx + math.cos(ang) * 365, cy + math.sin(ang) * 365
+                      x1, y1 = cx + math.cos(ang) * 422, cy + math.sin(ang) * 422
+                      d.line([x0, y0, x1, y1], fill=lume, width=18)
+                  else:
+                      mx, my = cx + math.cos(ang) * 392, cy + math.sin(ang) * 392
+                      d.ellipse([mx - 16, my - 16, mx + 16, my + 16], fill=lume)
+              else:
+                  x0, y0 = cx + math.cos(ang) * 418, cy + math.sin(ang) * 418
+                  x1, y1 = cx + math.cos(ang) * 432, cy + math.sin(ang) * 432
+                  d.line([x0, y0, x1, y1], fill=(75, 80, 78, 255), width=3)
+
+          f_brand = load_font(34, bold=True)
+          d.text((cx, 225), "SEIKO", font=f_brand, fill=(140, 148, 142, 255), anchor="mm")
+          f_sub = load_font(22, bold=True)
+          d.text((cx, 260), "5", font=f_sub, fill=orange_dim, anchor="mm")
+
+          aod_466 = aod.resize((466, 466), Image.LANCZOS)
+          aod_466.save(r"proj\AOD\images\aod_dial.png")
+          aod_466.resize((464, 464), Image.LANCZOS).save(r"proj\AOD\images\preview.png")
+
+          # Slim crisp digits for HH:MM (52x88)
+          f_big = load_font(80, bold=False)
+          for n in range(10):
+              im = Image.new("RGBA", (52, 88), (0, 0, 0, 0))
+              dr = ImageDraw.Draw(im)
+              dr.text((26, 44), str(n), font=f_big, fill=lume, anchor="mm")
+              im.save(rf"proj\AOD\images\d_{n}.png")
+
+          colon = Image.new("RGBA", (18, 88), (0, 0, 0, 0))
+          dc = ImageDraw.Draw(colon)
+          dc.ellipse([5, 24, 13, 32], fill=orange_dim)
+          dc.ellipse([5, 56, 13, 64], fill=orange_dim)
+          colon.save(r"proj\AOD\images\colon.png")
+
+          # Small crisp digits for MM/DD (22x34)
+          f_sm = load_font(28, bold=False)
+          for n in range(10):
+              im = Image.new("RGBA", (22, 34), (0, 0, 0, 0))
+              dr = ImageDraw.Draw(im)
+              dr.text((11, 17), str(n), font=f_sm, fill=(145, 152, 148, 255), anchor="mm")
+              im.save(rf"proj\AOD\images\s_{n}.png")
+
+          slash = Image.new("RGBA", (14, 34), (0, 0, 0, 0))
+          ds = ImageDraw.Draw(slash)
+          ds.line([10, 8, 4, 26], fill=orange_dim, width=2)
+          slash.save(r"proj\AOD\images\slash.png")
+
+          big_list = "|".join([f"d_{i}.png" for i in range(10)] + ["d_0.png"])
+          sm_list  = "|".join([f"s_{i}.png" for i in range(10)] + ["s_0.png"])
+
+          aod_fprj = f"""<?xml version="1.0" encoding="utf-16" ?>
+          <FaceProject DeviceType="462">
+              <Screen Title="AOD" Bitmap="preview.png">
+                  <Widget Shape="30" Name="image_bg" X="0" Y="0" Width="466" Height="466" Alpha="255" Visible_Src="0" Bitmap="aod_dial.png" />
+                  <Widget Shape="32" Name="hour" X="120" Y="184" Width="104" Height="88" Alpha="255" Digits="2" Alignment="1" Spacing="0" Blanking="0" Visible_Src="0" Value_Src="811" BitmapList="{big_list}" />
+                  <Widget Shape="30" Name="colon" X="224" Y="184" Width="18" Height="88" Alpha="255" Visible_Src="0" Bitmap="colon.png" />
+                  <Widget Shape="32" Name="minute" X="242" Y="184" Width="104" Height="88" Alpha="255" Digits="2" Alignment="1" Spacing="0" Blanking="0" Visible_Src="0" Value_Src="1011" BitmapList="{big_list}" />
+                  <Widget Shape="32" Name="day" X="182" Y="298" Width="44" Height="34" Alpha="255" Digits="2" Alignment="1" Spacing="0" Blanking="0" Visible_Src="0" Value_Src="1012" BitmapList="{sm_list}" />
+                  <Widget Shape="30" Name="slash" X="226" Y="298" Width="14" Height="34" Alpha="255" Visible_Src="0" Bitmap="slash.png" />
+                  <Widget Shape="32" Name="month" X="240" Y="298" Width="44" Height="34" Alpha="255" Digits="2" Alignment="1" Spacing="0" Blanking="0" Visible_Src="0" Value_Src="1812" BitmapList="{sm_list}" />
+              </Screen>
+          </FaceProject>
+          """
+          with open(r"proj\AOD\AOD.fprj", "w", encoding="utf-16") as f:
+              f.write(aod_fprj)
+
+          # --- Build Main Lua watchface with native smooth HandImageAnim ---
           def strip_trailing_return(txt):
               lines = txt.splitlines()
               while lines and not lines[-1].strip():
@@ -192,14 +278,14 @@ jobs:
 
           $compiler = Get-ChildItem -Path easyface -Recurse -Include "Compiler.exe","compile.exe" | Select-Object -First 1
           $fprjFull = (Resolve-Path "proj\Seiko5_Orange.fprj").Path
-          & $compiler.FullName -b $fprjFull output "Seiko5_Orange_AUTO.face" 905950463
+          & $compiler.FullName -b $fprjFull output "Seiko5_Orange_AUTO_AOD.face" 905950464
 
           Copy-Item "output\*.face" "dist\" -Force -ErrorAction SilentlyContinue
           Copy-Item "proj\output\*.face" "dist\" -Force -ErrorAction SilentlyContinue
           Get-ChildItem "dist\"
 
-      - name: Upload Seiko5_Orange_AUTO artifact
+      - name: Upload Seiko5_Orange_AUTO_AOD artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Seiko5_Orange_AUTO
-          path: dist/Seiko5_Orange_AUTO.face
+          name: Seiko5_Orange_AUTO_AOD
+          path: dist/Seiko5_Orange_AUTO_AOD.face
