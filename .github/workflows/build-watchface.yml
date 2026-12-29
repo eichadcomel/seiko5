@@ -11,64 +11,49 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download latest m0tral/EasyFace Gen2 Compiler
+      - name: Download EasyFace & Official MiWatchLuaWatchfaces
         shell: pwsh
         run: |
           $release = Invoke-RestMethod -Uri "https://api.github.com/repos/m0tral/EasyFace/releases/latest"
           $asset = $release.assets | Where-Object { $_.name -match "EasyFace.*zip$" -or $_.name -match "Compiler.*zip$" } | Select-Object -First 1
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile easyface.zip
           Expand-Archive -Path easyface.zip -DestinationPath easyface -Force
+          git clone --depth 1 https://github.com/m0tral/MiWatchLuaWatchfaces.git lua_samples
 
-      - name: Build 362 (464px preview) AND 562 (480px native Watch S5)
+      - name: Inspect official MiWatchS3 sample & build test .face
         shell: pwsh
         run: |
-          Add-Type -AssemblyName System.Drawing
-          function Resize-Png($path, $w, $h) {
-            $full = (Resolve-Path $path).Path
-            $tmp = "$full.tmp.png"
-            $src = [System.Drawing.Image]::FromFile($full)
-            $bmp = New-Object System.Drawing.Bitmap($w, $h)
-            $g = [System.Drawing.Graphics]::FromImage($bmp)
-            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-            $g.DrawImage($src, 0, 0, $w, $h)
-            $g.Dispose()
-            $src.Dispose()
-            $bmp.Save($tmp, [System.Drawing.Imaging.ImageFormat]::Png)
-            $bmp.Dispose()
-            Move-Item -Force $tmp $full
-          }
-
           $compiler = Get-ChildItem -Path easyface -Recurse -Include "Compiler.exe","compile.exe" | Select-Object -First 1
           New-Item -ItemType Directory -Force -Path output | Out-Null
           New-Item -ItemType Directory -Force -Path dist | Out-Null
 
-          $baseFprj = (Get-Content "Seiko5_Orange.fprj" -Raw) -replace 'X="233" Y="233"', 'X="0" Y="0"'
+          $s3dir = "lua_samples\MiWatchS3\DigitalTime"
+          Write-Host "=== Files in MiWatchS3/DigitalTime ==="
+          Get-ChildItem -Path $s3dir -Recurse | Select-Object FullName
 
-          # Backup original images
-          Copy-Item -Path "images" -Destination "images_orig" -Recurse -Force
+          $fprj = Get-ChildItem -Path $s3dir -Filter "*.fprj" | Select-Object -First 1
+          if ($fprj) {
+            Write-Host "=== Official FPRJ ==="
+            Get-Content $fprj.FullName
+            # Build official sample as-is (362) and with 462
+            & $compiler.FullName -b $fprj.FullName (Resolve-Path "output").Path "Test_S3_362.face" "905999362"
+            $f462 = (Get-Content $fprj.FullName -Raw) -replace 'DeviceType="[^"]+"', 'DeviceType="462"'
+            $fprj462 = Join-Path $fprj.DirectoryName "test_462.fprj"
+            Set-Content -Path $fprj462 -Value $f462 -Encoding UTF8
+            & $compiler.FullName -b $fprj462 (Resolve-Path "output").Path "Test_S4_462.face" "905999462"
+          }
 
-          # --- BUILD 1: DeviceType 362 (fixed hands at 0,0, preview 464x464) ---
-          Resize-Png "images/preview.png" 464 464
-          $f362 = $baseFprj -replace 'DeviceType="[^"]+"', 'DeviceType="362"'
-          Set-Content -Path "Seiko5_Orange_362.fprj" -Value $f362 -Encoding UTF8
-          & $compiler.FullName -b (Resolve-Path "Seiko5_Orange_362.fprj").Path (Resolve-Path "output").Path "Seiko5_Orange_S3_362_fixed.face" "905900362"
-
-          # --- BUILD 2: DeviceType 562 (native Mi Watch S5, 480x480) ---
-          Copy-Item -Path "images_orig/*" -Destination "images" -Force
-          Resize-Png "images/preview.png" 480 480
-          Resize-Png "images/dial_466.png" 480 480
-          Resize-Png "images/hand_hour.png" 480 480
-          Resize-Png "images/hand_minute.png" 480 480
-          Resize-Png "images/hand_second.png" 480 480
-          $f562 = ($baseFprj -replace 'DeviceType="[^"]+"', 'DeviceType="562"') -replace 'Width="466" Height="466"', 'Width="480" Height="480"'
-          Set-Content -Path "Seiko5_Orange_562.fprj" -Value $f562 -Encoding UTF8
-          & $compiler.FullName -b (Resolve-Path "Seiko5_Orange_562.fprj").Path (Resolve-Path "output").Path "Seiko5_Orange_S5_562.face" "905900562"
+          $lua = Get-ChildItem -Path $s3dir -Filter "*.lua" -Recurse | Select-Object -First 1
+          if ($lua) {
+            Write-Host "=== Official main.lua ==="
+            Get-Content $lua.FullName | Select-Object -First 80
+          }
 
           Get-ChildItem -Path output -Include "*.face","*.bin" -Recurse | Copy-Item -Destination dist -Force -ErrorAction SilentlyContinue
           Write-Host "=== Files in dist ==="
           Get-ChildItem -Path dist
 
-      - name: Upload compiled watchfaces
+      - name: Upload test watchfaces
         uses: actions/upload-artifact@v4
         with:
           name: Seiko5_Orange_WatchS5_Build
