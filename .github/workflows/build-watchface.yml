@@ -46,13 +46,15 @@ jobs:
         run: |
           $compiler = Get-ChildItem -Path easyface -Recurse -Include "Compiler.exe","compile.exe" | Select-Object -First 1
           if (-not $compiler) {
-            Get-ChildItem -Path easyface -Recurse | Select-Object FullName
             throw "Compiler.exe not found inside EasyFace archive."
           }
           Write-Host "Found compiler: $($compiler.FullName)"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          & $compiler.FullName -i "Seiko5_Orange.fprj" -o "dist"
+          $fprjPath = (Resolve-Path "Seiko5_Orange.fprj").Path
+          $distPath = (Resolve-Path "dist").Path
+          & $compiler.FullName -b $fprjPath $distPath "Seiko5_Orange.face" "905900001"
           Get-ChildItem -Path . -Recurse -Include "*.face","*.bin" | Copy-Item -Destination dist -Force -ErrorAction SilentlyContinue
+          Write-Host "=== Files in dist ==="
           Get-ChildItem -Path dist
 
       - name: Upload compiled watchface artifact
