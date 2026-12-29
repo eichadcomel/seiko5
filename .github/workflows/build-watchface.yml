@@ -1,4 +1,4 @@
-name: Build Seiko 5 Orange FINAL (Official m0tral Lua)
+name: Build Seiko 5 Orange FINAL (Single main.lua)
 
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
           Expand-Archive -Path easyface.zip -DestinationPath easyface -Force
           git clone --depth 1 https://github.com/m0tral/MiWatchLuaWatchfaces.git s
 
-      - name: Convert Seiko 5 PNGs to LVGL .bin & Build FINAL .face
+      - name: Convert Seiko 5 PNGs to LVGL .bin & Build SINGLE-FILE .face
         shell: pwsh
         run: |
           python -m pip install -q pillow
@@ -28,9 +28,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path "proj\images" | Out-Null
           New-Item -ItemType Directory -Force -Path "proj\output" | Out-Null
           New-Item -ItemType Directory -Force -Path "dist" | Out-Null
-
-          Copy-Item "s\MiBand8Pro\AnalogTime\app\lua\image.lua" "proj\app\lua\image.lua" -Force
-          Copy-Item "s\MiBand8Pro\AnalogTime\app\lua\root.lua"  "proj\app\lua\root.lua"  -Force
 
           $pyCode = @'
           import struct
@@ -42,7 +39,7 @@ jobs:
           rw = (hdr >> 10) & 0x7FF
           rh = (hdr >> 21) & 0x7FF
           bpp = (len(ref) - 4) // (rw * rh)
-          print(f"REF HEADER: cf={cf}, w={rw}, h={rh}, bytes={len(ref)-4}, bpp={bpp}")
+          print(f"REF HEADER: cf={cf}, w={rw}, h={rh}, bpp={bpp}")
 
           def png_to_lvgl_bin(src_png, dst_bin, target_cf):
               im = Image.open(src_png).convert("RGBA")
@@ -50,12 +47,7 @@ jobs:
               header = struct.pack("<I", (target_cf & 0x1F) | (w << 10) | (h << 21))
               px = im.load()
               buf = bytearray(header)
-              if target_cf == 4:
-                  for y in range(h):
-                      for x in range(w):
-                          r, g, b, a = px[x, y]
-                          buf.extend((b, g, r, 255))
-              elif bpp == 3:
+              if bpp == 3:
                   for y in range(h):
                       for x in range(w):
                           r, g, b, a = px[x, y]
@@ -67,7 +59,7 @@ jobs:
                           r, g, b, a = px[x, y]
                           buf.extend((b, g, r, a))
               open(dst_bin, "wb").write(buf)
-              print(f"WROTE {dst_bin}: {w}x{h}, {len(buf)} bytes (cf={target_cf}, bpp={bpp})")
+              print(f"WROTE {dst_bin}: {w}x{h}, {len(buf)} bytes")
 
           png_to_lvgl_bin("images/dial_466.png",    "proj/app/lua/img_0001.bin",  cf)
           png_to_lvgl_bin("images/hand_hour.png",   "proj/app/lua/arrHour.bin",   cf)
@@ -78,13 +70,11 @@ jobs:
           Set-Content -Path "convert.py" -Value $pyCode -Encoding UTF8
           python convert.py
 
-          $mainLua = @'
-          local lvgl = require("lvgl")
-          local dataman = require("dataman")
+          # Inline root.lua + image.lua + main.lua into ONE single main.lua!
+          $rootLua  = (Get-Content "s\MiBand8Pro\AnalogTime\app\lua\root.lua"  -Raw)
+          $imageLua = (Get-Content "s\MiBand8Pro\AnalogTime\app\lua\image.lua" -Raw)
 
-          require "image"
-          require "root"
-
+          $bodyLua = @'
           local DAYS = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" }
 
           local function entry()
@@ -148,12 +138,14 @@ jobs:
 
           entry()
           '@
-          Set-Content -Path "proj\app\lua\main.lua" -Value $mainLua -Encoding UTF8
+
+          $combined = "local lvgl = require(`"lvgl`")`nlocal dataman = require(`"dataman`")`n`n" + $rootLua + "`n`n" + $imageLua + "`n`n" + $bodyLua
+          Set-Content -Path "proj\app\lua\main.lua" -Value $combined -Encoding UTF8
 
           $fprj = @"
           <?xml version="1.0" encoding="utf-8" ?>
           <FaceProject DeviceType="462">
-            <Screen Title="Seiko 5 Orange Final" Bitmap="preview.png">
+            <Screen Title="Seiko 5 Orange Pro" Bitmap="preview.png">
               <Widget Shape="34" Name="app_lua%2Fmain.lua" X="0" Y="0" Width="466" Height="466" Alpha="0" />
             </Screen>
           </FaceProject>
@@ -161,7 +153,7 @@ jobs:
           Set-Content -Path "proj\seiko5_final.fprj" -Value $fprj -Encoding UTF8
 
           $compiler = Get-ChildItem -Path easyface -Recurse -Include "Compiler.exe","compile.exe" | Select-Object -First 1
-          & $compiler.FullName -b (Resolve-Path "proj\seiko5_final.fprj").Path (Resolve-Path "proj\output").Path "Seiko5_Orange_FINAL.face" "905940462"
+          & $compiler.FullName -b (Resolve-Path "proj\seiko5_final.fprj").Path (Resolve-Path "proj\output").Path "Seiko5_Orange_FINAL.face" "905950462"
 
           Get-ChildItem -Path "proj\output" -Include "*.face","*.bin" -Recurse | Copy-Item -Destination dist -Force -ErrorAction SilentlyContinue
           Write-Host "=== Files in dist ==="
