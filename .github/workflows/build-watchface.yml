@@ -1,0 +1,62 @@
+name: Build Xiaomi Watch S5 Watchface (EasyFace)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      device_type:
+        description: 'EasyFace DeviceType ID for Mi Watch S5 (optional override)'
+        required: false
+        default: ''
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download latest m0tral/EasyFace Gen2 Compiler
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/m0tral/EasyFace/releases/latest"
+          $asset = $release.assets | Where-Object { $_.name -match "EasyFace.*zip$" -or $_.name -match "Compiler.*zip$" } | Select-Object -First 1
+          if (-not $asset) {
+            $release.assets | Select-Object name
+            throw "Could not find EasyFace ZIP asset in latest release."
+          }
+          Write-Host "Downloading $($asset.name)..."
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile easyface.zip
+          Expand-Archive -Path easyface.zip -DestinationPath easyface -Force
+
+      - name: Apply optional DeviceType override
+        shell: pwsh
+        run: |
+          $dt = "${{ github.event.inputs.device_type }}"
+          if ($dt -ne "") {
+            $content = Get-Content "Seiko5_Orange.fprj" -Raw
+            $content = $content -replace 'DeviceType="[^"]+"', ('DeviceType="' + $dt + '"')
+            Set-Content -Path "Seiko5_Orange.fprj" -Value $content -Encoding UTF8
+            Write-Host "Updated DeviceType to $dt"
+          }
+
+      - name: Run EasyFace Compiler
+        shell: pwsh
+        run: |
+          $compiler = Get-ChildItem -Path easyface -Recurse -Include "Compiler.exe","compile.exe" | Select-Object -First 1
+          if (-not $compiler) {
+            Get-ChildItem -Path easyface -Recurse | Select-Object FullName
+            throw "Compiler.exe not found inside EasyFace archive."
+          }
+          Write-Host "Found compiler: $($compiler.FullName)"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          & $compiler.FullName -i "Seiko5_Orange.fprj" -o "dist"
+          Get-ChildItem -Path . -Recurse -Include "*.face","*.bin" | Copy-Item -Destination dist -Force -ErrorAction SilentlyContinue
+          Get-ChildItem -Path dist
+
+      - name: Upload compiled watchface artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Seiko5_Orange_WatchS5_Build
+          path: dist/
