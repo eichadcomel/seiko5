@@ -1,4 +1,4 @@
-name: Build Seiko 5 Orange AUTO + Inspect AOD
+name: Build Seiko 5 Orange AUTO + Inspect AOD.fprj
 
 on:
   push:
@@ -19,32 +19,24 @@ jobs:
       - name: Download EasyFace & Official MiWatchLuaWatchfaces
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path easyface, dist | Out-Null
+          New-Item -ItemType Directory -Force -Path easyface, dist, output | Out-Null
           Invoke-WebRequest -Uri "https://github.com/m0tral/EasyFace/releases/download/v4.51/EasyFace_Gen2_CompilerV451.zip" -OutFile "easyface.zip"
           Expand-Archive -Path "easyface.zip" -DestinationPath "easyface" -Force
           git clone --depth 1 https://github.com/m0tral/MiWatchLuaWatchfaces.git s
 
-      - name: Inspect official AOD & Animated samples
+      - name: Inspect official AOD.fprj files
         shell: pwsh
         run: |
-          Write-Host "=== Animation.fprj ==="
-          if (Test-Path "s\MiBand8Pro\Animation\Animation.fprj") {
-            Get-Content "s\MiBand8Pro\Animation\Animation.fprj"
-          }
-          Write-Host "=== Animation AOD folder ==="
-          if (Test-Path "s\MiBand8Pro\Animation\AOD") {
-            Get-ChildItem "s\MiBand8Pro\Animation\AOD" -Recurse | Select-Object -ExpandProperty FullName
-          }
-          Write-Host "=== AnalogTimeAnimated main.lua ==="
-          if (Test-Path "s\MiBand8Pro\AnalogTimeAnimated\app\lua\main.lua") {
-            Get-Content "s\MiBand8Pro\AnalogTimeAnimated\app\lua\main.lua"
+          Get-ChildItem -Path s -Recurse -Filter "AOD.fprj" | ForEach-Object {
+            Write-Host "=== $($_.FullName) ==="
+            Get-Content $_.FullName
           }
 
       - name: Build Seiko 5 Orange AUTO (.face)
         shell: pwsh
         run: |
           python -m pip install -q pillow
-          New-Item -ItemType Directory -Force -Path proj\app\lua, proj\images, proj\output | Out-Null
+          New-Item -ItemType Directory -Force -Path proj\app\lua, proj\images, output | Out-Null
 
           $script = @'
           import os, struct
@@ -96,9 +88,9 @@ jobs:
                   lines.pop()
               return "\n".join(lines)
 
-          with open(r"s\MiBand8Pro\AnalogTime\app\lua\root.lua", "r", encoding="utf-8") as f:
+          with open(r"s\MiBand8Pro\AnalogTimeAnimated\app\lua\root.lua", "r", encoding="utf-8") as f:
               root_lua = strip_trailing_return(f.read())
-          with open(r"s\MiBand8Pro\AnalogTime\app\lua\image.lua", "r", encoding="utf-8") as f:
+          with open(r"s\MiBand8Pro\AnalogTimeAnimated\app\lua\image.lua", "r", encoding="utf-8") as f:
               image_lua = strip_trailing_return(f.read())
 
           main_body = """
@@ -145,66 +137,36 @@ jobs:
 
               watchface.timeHour   = HandImage(root, "hand_hour.bin", pos.timeHour)
               watchface.timeMinute = HandImage(root, "hand_minute.bin", pos.timeMinute)
-              watchface.timeSecond = HandImage(root, "hand_second.bin", pos.timeSecond)
+              watchface.timeSecond = HandImageAnim(root, "hand_second.bin", pos.timeSecond)
 
               local lastHour = 0
               local lastMin  = 0
-              local lastSec  = 0
-              local subTick  = 0
-
-              local function applySecondAngle(secVal, tickIdx)
-                  local ang = (secVal * 60 + tickIdx * 10) % 3600
-                  watchface.timeSecond.widget:set { angle = ang }
-              end
 
               dataman.subscribe("timeHour", watchface.timeHour.widget, function(obj, value)
                   local hour = (value // 0x100) % 12
                   lastHour = hour
-                  local hourPos = (hour * 300) + (lastMin * 5)
-                  obj:set { angle = hourPos }
+                  obj:set { angle = (hour * 300) + (lastMin * 5) }
               end)
 
               dataman.subscribe("timeMinute", watchface.timeMinute.widget, function(obj, value)
                   local min = (value // 0x100) % 60
                   lastMin = min
-                  local minPos = min * 60
-                  obj:set { angle = minPos }
+                  obj:set { angle = min * 60 }
                   watchface.timeHour.widget:set { angle = (lastHour * 300) + (min * 5) }
                   updateDate()
               end)
 
               dataman.subscribe("timeSecond", watchface.timeSecond.widget, function(obj, value)
                   local sec = (value // 0x100) % 60
-                  lastSec = sec
-                  subTick = 0
-                  applySecondAngle(lastSec, 0)
+                  local secPos = sec * 60
+                  local secEnd = secPos + 60
+                  watchface.timeSecond.rotateAnim:set {
+                      start_value = secPos,
+                      end_value = secEnd,
+                      path = "linear",
+                      run = true,
+                  }
               end)
-
-              local ok, err = pcall(function()
-                  if lvgl.Timer then
-                      local tmr = lvgl.Timer({
-                          period = 166,
-                          cb = function()
-                              subTick = subTick + 1
-                              if subTick <= 5 then
-                                  applySecondAngle(lastSec, subTick)
-                              end
-                          end
-                      })
-                      _G.__seiko5_timer = tmr
-                  elseif lvgl.timer_create then
-                      local tmr = lvgl.timer_create(function()
-                          subTick = subTick + 1
-                          if subTick <= 5 then
-                              applySecondAngle(lastSec, subTick)
-                          end
-                      end, 166)
-                      _G.__seiko5_timer = tmr
-                  end
-              end)
-              if not ok then
-                  print("Sweep timer unavailable:", err)
-              end
           end
 
           entry()
@@ -232,6 +194,7 @@ jobs:
           $fprjFull = (Resolve-Path "proj\Seiko5_Orange.fprj").Path
           & $compiler.FullName -b $fprjFull output "Seiko5_Orange_AUTO.face" 905950463
 
+          Copy-Item "output\*.face" "dist\" -Force -ErrorAction SilentlyContinue
           Copy-Item "proj\output\*.face" "dist\" -Force -ErrorAction SilentlyContinue
           Get-ChildItem "dist\"
 
