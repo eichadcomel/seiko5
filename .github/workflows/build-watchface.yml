@@ -1,4 +1,4 @@
-name: Build Seiko 5 Orange AUTO v2 + Lume AOD
+name: Build Seiko 5 Orange SAFE (Main + Lume AOD)
 
 on:
   push:
@@ -24,14 +24,7 @@ jobs:
           Expand-Archive -Path "easyface.zip" -DestinationPath "easyface" -Force
           git clone --depth 1 https://github.com/m0tral/MiWatchLuaWatchfaces.git s
 
-      - name: Print AnalogTimeAnimated image.lua (backup)
-        shell: pwsh
-        run: |
-          if (Test-Path "s\MiBand8Pro\AnalogTimeAnimated\app\lua\image.lua") {
-            Get-Content "s\MiBand8Pro\AnalogTimeAnimated\app\lua\image.lua"
-          }
-
-      - name: Build Seiko 5 Orange AUTO v2 + Lume AOD (.face)
+      - name: Build Seiko 5 Orange SAFE (.face)
         shell: pwsh
         run: |
           python -m pip install -q pillow
@@ -46,7 +39,6 @@ jobs:
               ref = f.read(4)
           header_val = struct.unpack("<I", ref)[0]
           cf = header_val & 0x1F
-          print(f"REF HEADER: cf={cf}, raw={ref.hex()}")
 
           def png_to_lvgl_bin(src_png, dst_bin, cf_val):
               im = Image.open(src_png).convert("RGBA")
@@ -67,7 +59,6 @@ jobs:
                           out.extend((b, g, r, a))
               with open(dst_bin, "wb") as f:
                   f.write(out)
-              print(f"Wrote {dst_bin} ({w}x{h})")
 
           png_to_lvgl_bin(r"images\dial_466.png", r"proj\app\lua\dial_466.bin", cf)
           png_to_lvgl_bin(r"images\hand_hour.png", r"proj\app\lua\hand_hour.bin", cf)
@@ -77,7 +68,6 @@ jobs:
           prev = Image.open(r"images\preview.png").convert("RGBA").resize((464, 464), Image.LANCZOS)
           prev.save(r"proj\images\preview.png")
 
-          # --- Pure-Black Seiko 5 Lume AOD (DD/MM Malaysia format) ---
           def load_font(size, bold=False):
               candidates = [
                   r"C:\Windows\Fonts\segoeuib.ttf" if bold else r"C:\Windows\Fonts\segoeuil.ttf",
@@ -152,7 +142,6 @@ jobs:
           big_list = "|".join([f"d_{i}.png" for i in range(10)] + ["d_0.png"])
           sm_list  = "|".join([f"s_{i}.png" for i in range(10)] + ["s_0.png"])
 
-          # Verified on Watch S5: 1812 = DAY (30), 1012 = MONTH (12) => DD/MM
           aod_fprj = f"""<?xml version="1.0" encoding="utf-16" ?>
           <FaceProject DeviceType="462">
               <Screen Title="AOD" Bitmap="preview.png">
@@ -169,7 +158,6 @@ jobs:
           with open(r"proj\AOD\AOD.fprj", "w", encoding="utf-16") as f:
               f.write(aod_fprj)
 
-          # --- PROVEN AnalogTime root.lua & image.lua + safe 6Hz auto sweep ---
           def strip_trailing_return(txt):
               lines = txt.splitlines()
               while lines and not lines[-1].strip():
@@ -231,8 +219,6 @@ jobs:
 
               local lastHour = 0
               local lastMin  = 0
-              local lastSec  = 0
-              local subTick  = 0
 
               dataman.subscribe("timeHour", watchface.timeHour.widget, function(obj, value)
                   local hour = (value // 0x100) % 12
@@ -250,33 +236,7 @@ jobs:
 
               dataman.subscribe("timeSecond", watchface.timeSecond.widget, function(obj, value)
                   local sec = (value // 0x100) % 60
-                  lastSec = sec
-                  subTick = 0
                   obj:set { angle = sec * 60 }
-              end)
-
-              -- Safe Seiko 4R36 6Hz (166ms) automatic sweep
-              pcall(function()
-                  if lvgl.Timer then
-                      _G.__seiko5_timer = lvgl.Timer({
-                          period = 166,
-                          cb = function()
-                              subTick = subTick + 1
-                              if subTick <= 5 then
-                                  local ang = (lastSec * 60 + subTick * 10) % 3600
-                                  watchface.timeSecond.widget:set { angle = ang }
-                              end
-                          end
-                      })
-                  elseif lvgl.timer_create then
-                      _G.__seiko5_timer = lvgl.timer_create(function()
-                          subTick = subTick + 1
-                          if subTick <= 5 then
-                              local ang = (lastSec * 60 + subTick * 10) % 3600
-                              watchface.timeSecond.widget:set { angle = ang }
-                          end
-                      end, 166)
-                  end
               end)
           end
 
@@ -303,14 +263,14 @@ jobs:
 
           $compiler = Get-ChildItem -Path easyface -Recurse -Include "Compiler.exe","compile.exe" | Select-Object -First 1
           $fprjFull = (Resolve-Path "proj\Seiko5_Orange.fprj").Path
-          & $compiler.FullName -b $fprjFull output "Seiko5_Orange_AUTO_v2.face" 905950465
+          & $compiler.FullName -b $fprjFull output "Seiko5_Orange_SAFE.face" 905950466
 
           Copy-Item "output\*.face" "dist\" -Force -ErrorAction SilentlyContinue
           Copy-Item "proj\output\*.face" "dist\" -Force -ErrorAction SilentlyContinue
           Get-ChildItem "dist\"
 
-      - name: Upload Seiko5_Orange_AUTO_v2 artifact
+      - name: Upload Seiko5_Orange_SAFE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Seiko5_Orange_AUTO_v2
-          path: dist/Seiko5_Orange_AUTO_v2.face
+          name: Seiko5_Orange_SAFE
+          path: dist/Seiko5_Orange_SAFE.face
