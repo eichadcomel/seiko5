@@ -1,4 +1,4 @@
-name: Build Seiko 5 Orange FINAL AUTO (True Run #19 Base)
+name: Build Seiko 5 Orange ULTIMATE (Auto Sweep + Lume AOD)
 
 on:
   push:
@@ -15,22 +15,22 @@ jobs:
       - name: Download EasyFace & Official MiWatchLuaWatchfaces
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path easyface, dist, output, proj\app\lua, proj\images, proj\output | Out-Null
+          New-Item -ItemType Directory -Force -Path easyface, dist, output, proj\app\lua, proj\images, proj\output, proj\AOD\images | Out-Null
           $release = Invoke-RestMethod -Uri "https://api.github.com/repos/m0tral/EasyFace/releases/latest"
           $asset = $release.assets | Where-Object { $_.name -match "EasyFace.*zip$" } | Select-Object -First 1
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile easyface.zip
           Expand-Archive -Path easyface.zip -DestinationPath easyface -Force
           git clone --depth 1 https://github.com/m0tral/MiWatchLuaWatchfaces.git s
 
-      - name: Convert PNGs & Build TRUE Run #19 + Auto Sweep
+      - name: Build TRUE Run #19 + Smooth Auto + Night-Lume AOD
         shell: bash
         run: |
           python -m pip install -q pillow
-          mkdir -p proj/app/lua proj/images proj/output output dist
+          mkdir -p proj/app/lua proj/images proj/output proj/AOD/images output dist
 
           cat << 'PYEOF' > convert.py
-          import struct
-          from PIL import Image
+          import os, math, struct
+          from PIL import Image, ImageDraw, ImageFont
 
           ref = open("s/MiBand8Pro/AnalogTime/app/lua/img_0001.bin", "rb").read()
           hdr = struct.unpack("<I", ref[:4])[0]
@@ -66,6 +66,94 @@ jobs:
           png_to_lvgl_bin("images/hand_second.png", "proj/app/lua/arrSecond.bin", cf)
           Image.open("images/preview.png").resize((464, 464), Image.Resampling.LANCZOS).save("proj/images/preview.png")
 
+          # --- Pure-Black Seiko 5 Night-Lume AOD (30/12 Malaysia format) ---
+          def load_font(size, bold=False):
+              candidates = [
+                  r"C:\Windows\Fonts\segoeuib.ttf" if bold else r"C:\Windows\Fonts\segoeuil.ttf",
+                  r"C:\Windows\Fonts\arialbd.ttf" if bold else r"C:\Windows\Fonts\arial.ttf",
+              ]
+              for p in candidates:
+                  if os.path.exists(p):
+                      return ImageFont.truetype(p, size)
+              return ImageFont.load_default()
+
+          S = 932
+          cx, cy = S // 2, S // 2
+          aod = Image.new("RGBA", (S, S), (0, 0, 0, 255))
+          d = ImageDraw.Draw(aod)
+          lume = (205, 225, 210, 255)
+          orange_dim = (210, 95, 25, 255)
+
+          for i in range(60):
+              ang = math.radians(i * 6 - 90)
+              if i % 5 == 0:
+                  if i == 0:
+                      p1 = (cx + math.cos(ang) * 355, cy + math.sin(ang) * 355)
+                      p2 = (cx - 28, cy - 418)
+                      p3 = (cx + 28, cy - 418)
+                      d.polygon([p1, p2, p3], fill=orange_dim)
+                  elif i in (15, 30, 45):
+                      x0, y0 = cx + math.cos(ang) * 365, cy + math.sin(ang) * 365
+                      x1, y1 = cx + math.cos(ang) * 422, cy + math.sin(ang) * 422
+                      d.line([x0, y0, x1, y1], fill=lume, width=18)
+                  else:
+                      mx, my = cx + math.cos(ang) * 392, cy + math.sin(ang) * 392
+                      d.ellipse([mx - 16, my - 16, mx + 16, my + 16], fill=lume)
+              else:
+                  x0, y0 = cx + math.cos(ang) * 418, cy + math.sin(ang) * 418
+                  x1, y1 = cx + math.cos(ang) * 432, cy + math.sin(ang) * 432
+                  d.line([x0, y0, x1, y1], fill=(75, 80, 78, 255), width=3)
+
+          f_brand = load_font(44, bold=True)
+          d.text((cx, 232), "SEIKO", font=f_brand, fill=(165, 174, 168, 255), anchor="mm")
+          f_sub = load_font(28, bold=True)
+          d.text((cx, 272), "5", font=f_sub, fill=orange_dim, anchor="mm")
+
+          aod_466 = aod.resize((466, 466), Image.Resampling.LANCZOS)
+          aod_466.save("proj/AOD/images/aod_dial.png")
+          aod_466.resize((464, 464), Image.Resampling.LANCZOS).save("proj/AOD/images/preview.png")
+
+          f_big = load_font(80, bold=False)
+          for n in range(10):
+              im = Image.new("RGBA", (52, 88), (0, 0, 0, 0))
+              ImageDraw.Draw(im).text((26, 44), str(n), font=f_big, fill=lume, anchor="mm")
+              im.save(f"proj/AOD/images/d_{n}.png")
+
+          colon = Image.new("RGBA", (18, 88), (0, 0, 0, 0))
+          dc = ImageDraw.Draw(colon)
+          dc.ellipse([5, 24, 13, 32], fill=orange_dim)
+          dc.ellipse([5, 56, 13, 64], fill=orange_dim)
+          colon.save("proj/AOD/images/colon.png")
+
+          f_sm = load_font(28, bold=False)
+          for n in range(10):
+              im = Image.new("RGBA", (22, 34), (0, 0, 0, 0))
+              ImageDraw.Draw(im).text((11, 17), str(n), font=f_sm, fill=(155, 162, 158, 255), anchor="mm")
+              im.save(f"proj/AOD/images/s_{n}.png")
+
+          slash = Image.new("RGBA", (14, 34), (0, 0, 0, 0))
+          ImageDraw.Draw(slash).line([10, 8, 4, 26], fill=orange_dim, width=2)
+          slash.save("proj/AOD/images/slash.png")
+
+          big_list = "|".join([f"d_{i}.png" for i in range(10)] + ["d_0.png"])
+          sm_list  = "|".join([f"s_{i}.png" for i in range(10)] + ["s_0.png"])
+
+          aod_fprj = f"""<?xml version="1.0" encoding="utf-16" ?>
+          <FaceProject DeviceType="462">
+              <Screen Title="AOD" Bitmap="preview.png">
+                  <Widget Shape="30" Name="image_bg" X="0" Y="0" Width="466" Height="466" Alpha="255" Visible_Src="0" Bitmap="aod_dial.png" />
+                  <Widget Shape="32" Name="hour" X="120" Y="184" Width="104" Height="88" Alpha="255" Digits="2" Alignment="1" Spacing="0" Blanking="0" Visible_Src="0" Value_Src="811" BitmapList="{big_list}" />
+                  <Widget Shape="30" Name="colon" X="224" Y="184" Width="18" Height="88" Alpha="255" Visible_Src="0" Bitmap="colon.png" />
+                  <Widget Shape="32" Name="minute" X="242" Y="184" Width="104" Height="88" Alpha="255" Digits="2" Alignment="1" Spacing="0" Blanking="0" Visible_Src="0" Value_Src="1011" BitmapList="{big_list}" />
+                  <Widget Shape="32" Name="day" X="182" Y="298" Width="44" Height="34" Alpha="255" Digits="2" Alignment="1" Spacing="0" Blanking="0" Visible_Src="0" Value_Src="1812" BitmapList="{sm_list}" />
+                  <Widget Shape="30" Name="slash" X="226" Y="298" Width="14" Height="34" Alpha="255" Visible_Src="0" Bitmap="slash.png" />
+                  <Widget Shape="32" Name="month" X="240" Y="298" Width="44" Height="34" Alpha="255" Digits="2" Alignment="1" Spacing="0" Blanking="0" Visible_Src="0" Value_Src="1012" BitmapList="{sm_list}" />
+              </Screen>
+          </FaceProject>
+          """
+          open("proj/AOD/AOD.fprj", "w", encoding="utf-16").write(aod_fprj)
+
+          # --- TRUE Run #19 main.lua + Fixed Smooth Auto Sweep ---
           root_lua = open("s/MiBand8Pro/AnalogTime/app/lua/root.lua", "r", encoding="utf-8").read()
           image_lua = open("s/MiBand8Pro/AnalogTime/app/lua/image.lua", "r", encoding="utf-8").read()
 
@@ -116,18 +204,19 @@ jobs:
 
               local lastHour = 0
               local lastMin  = 0
+              local secWidget = watchface.timeSecond.widget
 
               local secAnim = nil
               local okA, resA = pcall(function()
-                  return watchface.timeSecond.widget:Anim {
+                  return secWidget:Anim {
                       run = false,
                       start_value = 0,
                       end_value = 60,
                       duration = 1000,
                       repeat_count = 1,
                       path = "linear",
-                      exec_cb = function(obj, value)
-                          obj:set { angle = value }
+                      exec_cb = function(_, value)
+                          secWidget:set { angle = value }
                       end
                   }
               end)
@@ -147,23 +236,21 @@ jobs:
                   updateDate()
               end)
 
-              dataman.subscribe("timeSecond", watchface.timeSecond.widget, function(obj, value)
+              dataman.subscribe("timeSecond", secWidget, function(obj, value)
                   local sec = value // 0x100
                   local secPos = 3600 // 60 * sec
+                  -- Always move immediately so it never freezes
+                  obj:set { angle = secPos }
                   if secAnim then
-                      local okR = pcall(function()
+                      pcall(function()
                           secAnim:set {
                               start_value = secPos,
                               end_value = secPos + 60,
+                              duration = 1000,
                               path = "linear",
                               run = true,
                           }
                       end)
-                      if not okR then
-                          obj:set { angle = secPos }
-                      end
-                  else
-                      obj:set { angle = secPos }
                   end
               end)
           end
@@ -189,13 +276,13 @@ jobs:
         shell: pwsh
         run: |
           $compiler = Get-ChildItem -Path easyface -Recurse -Include "Compiler.exe","compile.exe" | Select-Object -First 1
-          & $compiler.FullName -b (Resolve-Path "proj\seiko5_final.fprj").Path output "Seiko5_Orange_FINAL_AUTO.face" 905950472
+          & $compiler.FullName -b (Resolve-Path "proj\seiko5_final.fprj").Path output "Seiko5_Orange_ULTIMATE.face" 905950473
           Get-ChildItem -Path "output","proj\output" -Include "*.face","*.bin" -Recurse -ErrorAction SilentlyContinue | Copy-Item -Destination dist -Force
           Write-Host "=== Files in dist ==="
           Get-ChildItem -Path dist
 
-      - name: Upload Seiko 5 FINAL AUTO
+      - name: Upload Seiko 5 ULTIMATE
         uses: actions/upload-artifact@v4
         with:
-          name: Seiko5_Orange_FINAL_AUTO
+          name: Seiko5_Orange_ULTIMATE
           path: dist/
