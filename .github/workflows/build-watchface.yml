@@ -15,7 +15,7 @@ jobs:
         shell: pwsh
         run: |
           $release = Invoke-RestMethod -Uri "https://api.github.com/repos/m0tral/EasyFace/releases/latest"
-          $asset =$release.assets | Where-Object { $_.name -match "EasyFace.*zip$" -or $_.name -match "Compiler.*zip$" } | Select-Object -First 1
+          $asset = $release.assets | Where-Object { $_.name -match "EasyFace.*zip$" -or $_.name -match "Compiler.*zip$" } | Select-Object -First 1
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile easyface.zip
           Expand-Archive -Path easyface.zip -DestinationPath easyface -Force
           git clone --depth 1 https://github.com/m0tral/MiWatchLuaWatchfaces.git s
@@ -29,22 +29,20 @@ jobs:
           New-Item -ItemType Directory -Force -Path "proj\output" | Out-Null
           New-Item -ItemType Directory -Force -Path "dist" | Out-Null
 
-          # Copy official image.lua & root.lua helper modules from m0tral
           Copy-Item "s\MiBand8Pro\AnalogTime\app\lua\image.lua" "proj\app\lua\image.lua" -Force
           Copy-Item "s\MiBand8Pro\AnalogTime\app\lua\root.lua"  "proj\app\lua\root.lua"  -Force
 
-          # Convert PNGs -> exact LVGL v8 .bin matching m0tral's sample header
-          python - << 'EOF'
+          $pyCode = @'
           import struct
           from PIL import Image
 
-          # Inspect m0tral header format
           ref = open("s/MiBand8Pro/AnalogTime/app/lua/img_0001.bin", "rb").read()
           hdr = struct.unpack("<I", ref[:4])[0]
           cf = hdr & 0x1F
           rw = (hdr >> 10) & 0x7FF
           rh = (hdr >> 21) & 0x7FF
-          print(f"REF HEADER: cf={cf}, w={rw}, h={rh}, bytes={len(ref)-4}, bpp={(len(ref)-4)/(rw*rh):.2f}")
+          bpp = (len(ref) - 4) // (rw * rh)
+          print(f"REF HEADER: cf={cf}, w={rw}, h={rh}, bytes={len(ref)-4}, bpp={bpp}")
 
           def png_to_lvgl_bin(src_png, dst_bin, target_cf):
               im = Image.open(src_png).convert("RGBA")
@@ -52,44 +50,33 @@ jobs:
               header = struct.pack("<I", (target_cf & 0x1F) | (w << 10) | (h << 21))
               px = im.load()
               buf = bytearray(header)
-              if target_cf == 4:  # CF_TRUE_COLOR (no alpha) - rare
+              if target_cf == 4:
                   for y in range(h):
                       for x in range(w):
                           r, g, b, a = px[x, y]
                           buf.extend((b, g, r, 255))
-              elif target_cf == 5:  # CF_TRUE_COLOR_ALPHA
-                  bpp = (len(ref) - 4) // (rw * rh)
-                  if bpp == 3:
-                      # RGB565 (2 bytes LE) + Alpha (1 byte)
-                      for y in range(h):
-                          for x in range(w):
-                              r, g, b, a = px[x, y]
-                              v = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
-                              buf.extend((v & 0xFF, (v >> 8) & 0xFF, a))
-                  else:
-                      # BGRA (4 bytes)
-                      for y in range(h):
-                          for x in range(w):
-                              r, g, b, a = px[x, y]
-                              buf.extend((b, g, r, a))
-              else:
-                  # Fallback: RGB565+A (3 bpp)
+              elif bpp == 3:
                   for y in range(h):
                       for x in range(w):
                           r, g, b, a = px[x, y]
                           v = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
                           buf.extend((v & 0xFF, (v >> 8) & 0xFF, a))
+              else:
+                  for y in range(h):
+                      for x in range(w):
+                          r, g, b, a = px[x, y]
+                          buf.extend((b, g, r, a))
               open(dst_bin, "wb").write(buf)
-              print(f"WROTE {dst_bin}: {w}x{h}, {len(buf)} bytes (cf={target_cf})")
+              print(f"WROTE {dst_bin}: {w}x{h}, {len(buf)} bytes (cf={target_cf}, bpp={bpp})")
 
           png_to_lvgl_bin("images/dial_466.png",    "proj/app/lua/img_0001.bin",  cf)
           png_to_lvgl_bin("images/hand_hour.png",   "proj/app/lua/arrHour.bin",   cf)
           png_to_lvgl_bin("images/hand_minute.png", "proj/app/lua/arrMinute.bin", cf)
           png_to_lvgl_bin("images/hand_second.png", "proj/app/lua/arrSecond.bin", cf)
-
-          # Resize preview.png to 464x464 for DeviceType 462
           Image.open("images/preview.png").resize((464, 464), Image.Resampling.LANCZOS).save("proj/images/preview.png")
-          EOF
+          '@
+          Set-Content -Path "convert.py" -Value $pyCode -Encoding UTF8
+          python convert.py
 
           $mainLua = @'
           local lvgl = require("lvgl")
@@ -108,10 +95,8 @@ jobs:
             local CY = math.floor(H / 2)
 
             local watchface = {}
-            -- Centered 466x466 SRPD59 sunburst orange dial
             watchface.background = Image(root, "img_0001.bin", { CX - 233, CY - 233 })
 
-            -- Live Day-Date text inside the 3 o'clock white window
             local dayLbl = lvgl.Label(root, {
               text = "WED",
               text_color = 0x16181C,
@@ -140,7 +125,6 @@ jobs:
             end
             updateDate()
 
-            -- Centered 3-hand analog stack (official m0tral HandImage!)
             watchface.timeHour   = HandImage(root, "arrHour.bin",   { CX, CY })
             watchface.timeMinute = HandImage(root, "arrMinute.bin", { CX, CY })
             watchface.timeSecond = HandImage(root, "arrSecond.bin", { CX, CY })
@@ -170,4 +154,21 @@ jobs:
           <?xml version="1.0" encoding="utf-8" ?>
           <FaceProject DeviceType="462">
             <Screen Title="Seiko 5 Orange Final" Bitmap="preview.png">
-              <Widget Shape="34" Name="app_lua%2Fmain.lua" X="0" Y="0" Width="466" Height="4
+              <Widget Shape="34" Name="app_lua%2Fmain.lua" X="0" Y="0" Width="466" Height="466" Alpha="0" />
+            </Screen>
+          </FaceProject>
+          "@
+          Set-Content -Path "proj\seiko5_final.fprj" -Value $fprj -Encoding UTF8
+
+          $compiler = Get-ChildItem -Path easyface -Recurse -Include "Compiler.exe","compile.exe" | Select-Object -First 1
+          & $compiler.FullName -b (Resolve-Path "proj\seiko5_final.fprj").Path (Resolve-Path "proj\output").Path "Seiko5_Orange_FINAL.face" "905940462"
+
+          Get-ChildItem -Path "proj\output" -Include "*.face","*.bin" -Recurse | Copy-Item -Destination dist -Force -ErrorAction SilentlyContinue
+          Write-Host "=== Files in dist ==="
+          Get-ChildItem -Path dist
+
+      - name: Upload Seiko 5 FINAL
+        uses: actions/upload-artifact@v4
+        with:
+          name: Seiko5_Orange_FINAL
+          path: dist/
