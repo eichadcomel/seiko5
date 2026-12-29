@@ -1,4 +1,4 @@
-name: Build Seiko 5 Orange FINAL PRO (Auto + Safe AOD)
+name: Build Seiko 5 Orange AUTO ONLY (Clean Run #19 Base)
 
 on:
   push:
@@ -24,7 +24,7 @@ jobs:
           Expand-Archive -Path "easyface.zip" -DestinationPath "easyface" -Force
           git clone --depth 1 https://github.com/m0tral/MiWatchLuaWatchfaces.git s
 
-      - name: Generate assets & main.lua (Proven Run #19 Base)
+      - name: Generate assets & main.lua (Exact Run #19 + Auto Sweep)
         shell: bash
         run: |
           python -m pip install -q pillow
@@ -95,7 +95,6 @@ jobs:
 
               watchface.background = Image(root, "dial_466.bin", pos.background)
 
-              -- Crisp dark Day-Date inside 3 o'clock white window
               local ddLabel = lvgl.Label(root, {
                   text = "WED 30",
                   text_color = '#000000',
@@ -106,34 +105,10 @@ jobs:
               watchface.timeMinute = HandImage(root, "hand_minute.bin", pos.timeMinute)
               watchface.timeSecond = HandImage(root, "hand_second.bin", pos.timeSecond)
 
-              -- Built-in pure-black Seiko 5 Night-Lume AOD overlay (no proj/AOD conflict!)
-              local aodBg = lvgl.Object(root, {
-                  x = 0, y = 0, w = 466, h = 466,
-                  bg_color = 0, bg_opa = lvgl.OPA(100),
-                  border_width = 0, pad_all = 0,
-              })
-              local aodBrand = lvgl.Label(aodBg, {
-                  text = "SEIKO 5",
-                  text_color = '#D25F19',
-                  align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = -68 },
-              })
-              local aodTime = lvgl.Label(aodBg, {
-                  text = "00:00",
-                  text_color = '#CDE1D2',
-                  align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = -6 },
-              })
-              local aodDate = lvgl.Label(aodBg, {
-                  text = "30/12",
-                  text_color = '#9BA29E',
-                  align = { type = lvgl.ALIGN.CENTER, x_ofs = 0, y_ofs = 46 },
-              })
-              aodBg:add_flag(lvgl.FLAG.HIDDEN)
-
-              local lastHour24 = 0
               local lastHour12 = 0
               local lastMin    = 0
 
-              local function updateText()
+              local function updateDate()
                   local t = os.date("*t")
                   if t then
                       local dname = DAYS[t.wday] or "WED"
@@ -142,17 +117,10 @@ jobs:
                           text = string.format("%s %02d", dname, t.day),
                           text_color = dcol,
                       }
-                      aodDate:set {
-                          text = string.format("%02d/%02d", t.day, t.month),
-                      }
                   end
-                  aodTime:set {
-                      text = string.format("%02d:%02d", lastHour24, lastMin),
-                  }
               end
-              updateText()
+              updateDate()
 
-              -- Safe native linear sweep animation (Grand Seiko smooth!)
               local secAnim = nil
               local okAnim, resAnim = pcall(function()
                   return watchface.timeSecond.widget:Anim {
@@ -172,11 +140,8 @@ jobs:
               end
 
               dataman.subscribe("timeHour", watchface.timeHour.widget, function(obj, value)
-                  local h24 = (value // 0x100) % 24
-                  lastHour24 = h24
-                  lastHour12 = h24 % 12
+                  lastHour12 = (value // 0x100) % 12
                   obj:set { angle = (lastHour12 * 300) + (lastMin * 5) }
-                  updateText()
               end)
 
               dataman.subscribe("timeMinute", watchface.timeMinute.widget, function(obj, value)
@@ -184,7 +149,7 @@ jobs:
                   lastMin = min
                   obj:set { angle = min * 60 }
                   watchface.timeHour.widget:set { angle = (lastHour12 * 300) + (min * 5) }
-                  updateText()
+                  updateDate()
               end)
 
               dataman.subscribe("timeSecond", watchface.timeSecond.widget, function(obj, value)
@@ -206,19 +171,9 @@ jobs:
                       obj:set { angle = secPos }
                   end
               end)
-
-              return aodBg
           end
 
-          local aodLayer = entry()
-
-          function ScreenStateChangedCB(pre, now, reason)
-              if now == "ON" then
-                  aodLayer:add_flag(lvgl.FLAG.HIDDEN)
-              else
-                  aodLayer:clear_flag(lvgl.FLAG.HIDDEN)
-              end
-          end
+          entry()
           """
 
           combined = "-- Root\n" + root_lua + "\n\n-- Image\n" + image_lua + "\n\n-- Main\n" + main_body
@@ -242,13 +197,13 @@ jobs:
         run: |
           $compiler = Get-ChildItem -Path easyface -Recurse -Include "Compiler.exe","compile.exe" | Select-Object -First 1
           $fprjFull = (Resolve-Path "proj\Seiko5_Orange.fprj").Path
-          & $compiler.FullName -b $fprjFull output "Seiko5_Orange_FINAL_PRO.face" 905950469
+          & $compiler.FullName -b $fprjFull output "Seiko5_Orange_AUTO_ONLY.face" 905950470
           Copy-Item "output\*.face" "dist\" -Force -ErrorAction SilentlyContinue
           Copy-Item "proj\output\*.face" "dist\" -Force -ErrorAction SilentlyContinue
           Get-ChildItem "dist\"
 
-      - name: Upload Seiko5_Orange_FINAL_PRO artifact
+      - name: Upload Seiko5_Orange_AUTO_ONLY artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Seiko5_Orange_FINAL_PRO
-          path: dist/Seiko5_Orange_FINAL_PRO.face
+          name: Seiko5_Orange_AUTO_ONLY
+          path: dist/Seiko5_Orange_AUTO_ONLY.face
