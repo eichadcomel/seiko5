@@ -1,4 +1,4 @@
-name: Build Seiko 5 Orange ULTIMATE (Auto Sweep + Lume AOD)
+name: Build Seiko 5 Orange 4R36 FINAL (Auto 6Hz + Lume AOD)
 
 on:
   push:
@@ -22,7 +22,7 @@ jobs:
           Expand-Archive -Path easyface.zip -DestinationPath easyface -Force
           git clone --depth 1 https://github.com/m0tral/MiWatchLuaWatchfaces.git s
 
-      - name: Build TRUE Run #19 + Smooth Auto + Night-Lume AOD
+      - name: Build TRUE Run #19 + 4R36 6Hz Auto + Night-Lume AOD
         shell: bash
         run: |
           python -m pip install -q pillow
@@ -38,7 +38,6 @@ jobs:
           rw = (hdr >> 10) & 0x7FF
           rh = (hdr >> 21) & 0x7FF
           bpp = (len(ref) - 4) // (rw * rh)
-          print(f"REF HEADER: cf={cf}, w={rw}, h={rh}, bpp={bpp}")
 
           def png_to_lvgl_bin(src_png, dst_bin, target_cf):
               im = Image.open(src_png).convert("RGBA")
@@ -58,7 +57,6 @@ jobs:
                           r, g, b, a = px[x, y]
                           buf.extend((b, g, r, a))
               open(dst_bin, "wb").write(buf)
-              print(f"WROTE {dst_bin}: {w}x{h}, {len(buf)} bytes")
 
           png_to_lvgl_bin("images/dial_466.png",    "proj/app/lua/img_0001.bin",  cf)
           png_to_lvgl_bin("images/hand_hour.png",   "proj/app/lua/arrHour.bin",   cf)
@@ -66,7 +64,6 @@ jobs:
           png_to_lvgl_bin("images/hand_second.png", "proj/app/lua/arrSecond.bin", cf)
           Image.open("images/preview.png").resize((464, 464), Image.Resampling.LANCZOS).save("proj/images/preview.png")
 
-          # --- Pure-Black Seiko 5 Night-Lume AOD (30/12 Malaysia format) ---
           def load_font(size, bold=False):
               candidates = [
                   r"C:\Windows\Fonts\segoeuib.ttf" if bold else r"C:\Windows\Fonts\segoeuil.ttf",
@@ -153,7 +150,6 @@ jobs:
           """
           open("proj/AOD/AOD.fprj", "w", encoding="utf-16").write(aod_fprj)
 
-          # --- TRUE Run #19 main.lua + Fixed Smooth Auto Sweep ---
           root_lua = open("s/MiBand8Pro/AnalogTime/app/lua/root.lua", "r", encoding="utf-8").read()
           image_lua = open("s/MiBand8Pro/AnalogTime/app/lua/image.lua", "r", encoding="utf-8").read()
 
@@ -204,25 +200,9 @@ jobs:
 
               local lastHour = 0
               local lastMin  = 0
+              local lastSec  = 0
+              local subTick  = 0
               local secWidget = watchface.timeSecond.widget
-
-              local secAnim = nil
-              local okA, resA = pcall(function()
-                  return secWidget:Anim {
-                      run = false,
-                      start_value = 0,
-                      end_value = 60,
-                      duration = 1000,
-                      repeat_count = 1,
-                      path = "linear",
-                      exec_cb = function(_, value)
-                          secWidget:set { angle = value }
-                      end
-                  }
-              end)
-              if okA and resA then
-                  secAnim = resA
-              end
 
               dataman.subscribe("timeHour", watchface.timeHour.widget, function(obj, value)
                   lastHour = (value // 0x100) % 12
@@ -237,20 +217,23 @@ jobs:
               end)
 
               dataman.subscribe("timeSecond", secWidget, function(obj, value)
-                  local sec = value // 0x100
-                  local secPos = 3600 // 60 * sec
-                  -- Always move immediately so it never freezes
-                  obj:set { angle = secPos }
-                  if secAnim then
-                      pcall(function()
-                          secAnim:set {
-                              start_value = secPos,
-                              end_value = secPos + 60,
-                              duration = 1000,
-                              path = "linear",
-                              run = true,
-                          }
-                      end)
+                  lastSec = (value // 0x100) % 60
+                  subTick = 0
+                  obj:set { angle = 3600 // 60 * lastSec }
+              end)
+
+              -- Seiko 4R36 6Hz (166ms / 21,600 vph) smooth automatic sweep
+              pcall(function()
+                  if lvgl.Timer then
+                      watchface.secTimer = lvgl.Timer({
+                          period = 166,
+                          cb = function()
+                              if subTick < 5 then
+                                  subTick = subTick + 1
+                                  secWidget:set { angle = (lastSec * 60 + subTick * 10) % 3600 }
+                              end
+                          end
+                      })
                   end
               end)
           end
@@ -276,13 +259,13 @@ jobs:
         shell: pwsh
         run: |
           $compiler = Get-ChildItem -Path easyface -Recurse -Include "Compiler.exe","compile.exe" | Select-Object -First 1
-          & $compiler.FullName -b (Resolve-Path "proj\seiko5_final.fprj").Path output "Seiko5_Orange_ULTIMATE.face" 905950473
+          & $compiler.FullName -b (Resolve-Path "proj\seiko5_final.fprj").Path output "Seiko5_Orange_FINAL_4R36.face" 905950474
           Get-ChildItem -Path "output","proj\output" -Include "*.face","*.bin" -Recurse -ErrorAction SilentlyContinue | Copy-Item -Destination dist -Force
           Write-Host "=== Files in dist ==="
           Get-ChildItem -Path dist
 
-      - name: Upload Seiko 5 ULTIMATE
+      - name: Upload Seiko 5 4R36 FINAL
         uses: actions/upload-artifact@v4
         with:
-          name: Seiko5_Orange_ULTIMATE
+          name: Seiko5_Orange_FINAL_4R36
           path: dist/
