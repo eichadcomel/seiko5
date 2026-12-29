@@ -19,41 +19,48 @@ jobs:
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile easyface.zip
           Expand-Archive -Path easyface.zip -DestinationPath easyface -Force
 
-      - name: Resize preview.png to 464x464
+      - name: Build 362 (464px preview) AND 562 (480px native Watch S5)
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Drawing
-          $srcPath = (Resolve-Path "images/preview.png").Path
-          $tmpPath = "$srcPath.tmp.png"
-          $src = [System.Drawing.Image]::FromFile($srcPath)
-          $bmp = New-Object System.Drawing.Bitmap(464, 464)
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-          $g.DrawImage($src, 0, 0, 464, 464)
-          $g.Dispose()
-          $src.Dispose()
-          $bmp.Save($tmpPath, [System.Drawing.Imaging.ImageFormat]::Png)
-          $bmp.Dispose()
-          Move-Item -Force $tmpPath $srcPath
+          function Resize-Png($path, $w, $h) {
+            $full = (Resolve-Path $path).Path
+            $tmp = "$full.tmp.png"
+            $src = [System.Drawing.Image]::FromFile($full)
+            $bmp = New-Object System.Drawing.Bitmap($w, $h)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $g.DrawImage($src, 0, 0, $w, $h)
+            $g.Dispose()
+            $src.Dispose()
+            $bmp.Save($tmp, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            Move-Item -Force $tmp $full
+          }
 
-      - name: Fix hand coords (0,0) & build BOTH 462 (S4 466px) and 562 (S5 480px)
-        shell: pwsh
-        run: |
           $compiler = Get-ChildItem -Path easyface -Recurse -Include "Compiler.exe","compile.exe" | Select-Object -First 1
           New-Item -ItemType Directory -Force -Path output | Out-Null
           New-Item -ItemType Directory -Force -Path dist | Out-Null
 
-          $baseFprj = Get-Content "Seiko5_Orange.fprj" -Raw
-          # Fix hand X/Y from 233,233 -> 0,0
-          $baseFprj = $baseFprj -replace 'X="233" Y="233"', 'X="0" Y="0"'
+          $baseFprj = (Get-Content "Seiko5_Orange.fprj" -Raw) -replace 'X="233" Y="233"', 'X="0" Y="0"'
 
-          # Build 1: DeviceType 462 (Mi Watch S4 - 466x466 exact match for Watch S5 41mm)
-          $f462 = $baseFprj -replace 'DeviceType="[^"]+"', 'DeviceType="462"'
-          Set-Content -Path "Seiko5_Orange_462.fprj" -Value $f462 -Encoding UTF8
-          & $compiler.FullName -b (Resolve-Path "Seiko5_Orange_462.fprj").Path (Resolve-Path "output").Path "Seiko5_Orange_S4_462.face" "905900462"
+          # Backup original images
+          Copy-Item -Path "images" -Destination "images_orig" -Recurse -Force
 
-          # Build 2: DeviceType 562 (Mi Watch S5 - native S5 header)
-          $f562 = $baseFprj -replace 'DeviceType="[^"]+"', 'DeviceType="562"'
+          # --- BUILD 1: DeviceType 362 (fixed hands at 0,0, preview 464x464) ---
+          Resize-Png "images/preview.png" 464 464
+          $f362 = $baseFprj -replace 'DeviceType="[^"]+"', 'DeviceType="362"'
+          Set-Content -Path "Seiko5_Orange_362.fprj" -Value $f362 -Encoding UTF8
+          & $compiler.FullName -b (Resolve-Path "Seiko5_Orange_362.fprj").Path (Resolve-Path "output").Path "Seiko5_Orange_S3_362_fixed.face" "905900362"
+
+          # --- BUILD 2: DeviceType 562 (native Mi Watch S5, 480x480) ---
+          Copy-Item -Path "images_orig/*" -Destination "images" -Force
+          Resize-Png "images/preview.png" 480 480
+          Resize-Png "images/dial_466.png" 480 480
+          Resize-Png "images/hand_hour.png" 480 480
+          Resize-Png "images/hand_minute.png" 480 480
+          Resize-Png "images/hand_second.png" 480 480
+          $f562 = ($baseFprj -replace 'DeviceType="[^"]+"', 'DeviceType="562"') -replace 'Width="466" Height="466"', 'Width="480" Height="480"'
           Set-Content -Path "Seiko5_Orange_562.fprj" -Value $f562 -Encoding UTF8
           & $compiler.FullName -b (Resolve-Path "Seiko5_Orange_562.fprj").Path (Resolve-Path "output").Path "Seiko5_Orange_S5_562.face" "905900562"
 
