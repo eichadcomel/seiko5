@@ -1,125 +1,139 @@
-name: Build Seiko 5 Orange CRISP FINAL
+name: Build Seiko 5 Orange FINAL AUTO (True Run #19 Base)
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Download EasyFace & Official MiWatchLuaWatchfaces
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path easyface, dist, output, proj\output | Out-Null
-          Invoke-WebRequest -Uri "https://github.com/m0tral/EasyFace/releases/download/v4.51/EasyFace_Gen2_CompilerV451.zip" -OutFile "easyface.zip"
-          Expand-Archive -Path "easyface.zip" -DestinationPath "easyface" -Force
+          New-Item -ItemType Directory -Force -Path easyface, dist, output, proj\app\lua, proj\images, proj\output | Out-Null
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/m0tral/EasyFace/releases/latest"
+          $asset = $release.assets | Where-Object { $_.name -match "EasyFace.*zip$" } | Select-Object -First 1
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile easyface.zip
+          Expand-Archive -Path easyface.zip -DestinationPath easyface -Force
           git clone --depth 1 https://github.com/m0tral/MiWatchLuaWatchfaces.git s
 
-      - name: Generate assets & main.lua (Crisp Run #19)
+      - name: Convert PNGs & Build TRUE Run #19 + Auto Sweep
         shell: bash
         run: |
           python -m pip install -q pillow
-          mkdir -p proj/app/lua proj/images proj/output output
+          mkdir -p proj/app/lua proj/images proj/output output dist
+
           cat << 'PYEOF' > convert.py
-          import os, struct
+          import struct
           from PIL import Image
 
-          ref_path = r"s\MiBand8Pro\AnalogTime\app\lua\img_0001.bin"
-          with open(ref_path, "rb") as f:
-              ref = f.read(4)
-          header_val = struct.unpack("<I", ref)[0]
-          cf = header_val & 0x1F
+          ref = open("s/MiBand8Pro/AnalogTime/app/lua/img_0001.bin", "rb").read()
+          hdr = struct.unpack("<I", ref[:4])[0]
+          cf = hdr & 0x1F
+          rw = (hdr >> 10) & 0x7FF
+          rh = (hdr >> 21) & 0x7FF
+          bpp = (len(ref) - 4) // (rw * rh)
+          print(f"REF HEADER: cf={cf}, w={rw}, h={rh}, bpp={bpp}")
 
-          def png_to_lvgl_bin(src_png, dst_bin, cf_val):
+          def png_to_lvgl_bin(src_png, dst_bin, target_cf):
               im = Image.open(src_png).convert("RGBA")
               w, h = im.size
-              header = struct.pack("<I", (cf_val & 0x1F) | ((w & 0x7FF) << 10) | ((h & 0x7FF) << 21))
+              header = struct.pack("<I", (target_cf & 0x1F) | (w << 10) | (h << 21))
               px = im.load()
-              out = bytearray(header)
-              if cf_val == 5:
+              buf = bytearray(header)
+              if bpp == 3:
                   for y in range(h):
                       for x in range(w):
                           r, g, b, a = px[x, y]
-                          rgb565 = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
-                          out.extend(struct.pack("<HB", rgb565, a))
+                          v = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
+                          buf.extend((v & 0xFF, (v >> 8) & 0xFF, a))
               else:
                   for y in range(h):
                       for x in range(w):
                           r, g, b, a = px[x, y]
-                          out.extend((b, g, r, a))
-              with open(dst_bin, "wb") as f:
-                  f.write(out)
+                          buf.extend((b, g, r, a))
+              open(dst_bin, "wb").write(buf)
+              print(f"WROTE {dst_bin}: {w}x{h}, {len(buf)} bytes")
 
-          png_to_lvgl_bin(r"images\dial_466.png", r"proj\app\lua\dial_466.bin", cf)
-          png_to_lvgl_bin(r"images\hand_hour.png", r"proj\app\lua\hand_hour.bin", cf)
-          png_to_lvgl_bin(r"images\hand_minute.png", r"proj\app\lua\hand_minute.bin", cf)
-          png_to_lvgl_bin(r"images\hand_second.png", r"proj\app\lua\hand_second.bin", cf)
+          png_to_lvgl_bin("images/dial_466.png",    "proj/app/lua/img_0001.bin",  cf)
+          png_to_lvgl_bin("images/hand_hour.png",   "proj/app/lua/arrHour.bin",   cf)
+          png_to_lvgl_bin("images/hand_minute.png", "proj/app/lua/arrMinute.bin", cf)
+          png_to_lvgl_bin("images/hand_second.png", "proj/app/lua/arrSecond.bin", cf)
+          Image.open("images/preview.png").resize((464, 464), Image.Resampling.LANCZOS).save("proj/images/preview.png")
 
-          prev = Image.open(r"images\preview.png").convert("RGBA").resize((464, 464), Image.LANCZOS)
-          prev.save(r"proj\images\preview.png")
+          root_lua = open("s/MiBand8Pro/AnalogTime/app/lua/root.lua", "r", encoding="utf-8").read()
+          image_lua = open("s/MiBand8Pro/AnalogTime/app/lua/image.lua", "r", encoding="utf-8").read()
 
-          with open(r"s\MiBand8Pro\AnalogTime\app\lua\root.lua", "r", encoding="utf-8") as f:
-              root_lua = f.read()
-          with open(r"s\MiBand8Pro\AnalogTime\app\lua\image.lua", "r", encoding="utf-8") as f:
-              image_lua = f.read()
-
-          main_body = """
-          local lvgl = require("lvgl")
-          local dataman = require("dataman")
-
+          body_lua = """
           local DAYS = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" }
-          local DAY_COLORS = {
-              [1] = '#D32F2F',
-              [7] = '#1565C0',
-          }
 
           local function entry()
               local root = createRoot()
+              local W = lvgl.HOR_RES()
+              local H = lvgl.VER_RES()
+              local CX = math.floor(W / 2)
+              local CY = math.floor(H / 2)
+
               local watchface = {}
+              watchface.background = Image(root, "img_0001.bin", { CX - 233, CY - 233 })
 
-              local pos = {
-                  background = { 0, 0 },
-                  timeHour   = { 233, 233 },
-                  timeMinute = { 233, 233 },
-                  timeSecond = { 233, 233 },
-              }
-
-              watchface.background = Image(root, "dial_466.bin", pos.background)
-
-              local ddLabel = lvgl.Label(root, {
-                  text = "WED 30",
-                  text_color = '#000000',
-                  align = { type = lvgl.ALIGN.CENTER, x_ofs = 94, y_ofs = 0 },
+              local dayLbl = lvgl.Label(root, {
+                  text = "WED",
+                  text_color = 0x000000,
+                  x = CX + 56, y = CY - 10, w = 58,
+                  text_align = lvgl.ALIGN.CENTER
+              })
+              local dateLbl = lvgl.Label(root, {
+                  text = "30",
+                  text_color = 0x000000,
+                  x = CX + 120, y = CY - 10, w = 38,
+                  text_align = lvgl.ALIGN.CENTER
               })
 
               local function updateDate()
                   local t = os.date("*t")
-                  if t then
-                      local dname = DAYS[t.wday] or "WED"
-                      local dcol = DAY_COLORS[t.wday] or '#000000'
-                      ddLabel:set {
-                          text = string.format("%s %02d", dname, t.day),
-                          text_color = dcol,
-                      }
+                  local wday = t.wday or 1
+                  pcall(function() dayLbl:set({ text = DAYS[wday] or "WED" }) end)
+                  pcall(function() dateLbl:set({ text = string.format("%02d", t.day or 1) }) end)
+                  if wday == 1 then
+                      pcall(function() dayLbl:set({ text_color = 0xCD2020 }) end)
+                  elseif wday == 7 then
+                      pcall(function() dayLbl:set({ text_color = 0x1858C4 }) end)
+                  else
+                      pcall(function() dayLbl:set({ text_color = 0x000000 }) end)
                   end
               end
               updateDate()
 
-              watchface.timeHour   = HandImage(root, "hand_hour.bin", pos.timeHour)
-              watchface.timeMinute = HandImage(root, "hand_minute.bin", pos.timeMinute)
-              watchface.timeSecond = HandImage(root, "hand_second.bin", pos.timeSecond)
+              watchface.timeHour   = HandImage(root, "arrHour.bin",   { CX, CY })
+              watchface.timeMinute = HandImage(root, "arrMinute.bin", { CX, CY })
+              watchface.timeSecond = HandImage(root, "arrSecond.bin", { CX, CY })
 
               local lastHour = 0
               local lastMin  = 0
+
+              local secAnim = nil
+              local okA, resA = pcall(function()
+                  return watchface.timeSecond.widget:Anim {
+                      run = false,
+                      start_value = 0,
+                      end_value = 60,
+                      duration = 1000,
+                      repeat_count = 1,
+                      path = "linear",
+                      exec_cb = function(obj, value)
+                          obj:set { angle = value }
+                      end
+                  }
+              end)
+              if okA and resA then
+                  secAnim = resA
+              end
 
               dataman.subscribe("timeHour", watchface.timeHour.widget, function(obj, value)
                   lastHour = (value // 0x100) % 12
@@ -127,35 +141,47 @@ jobs:
               end)
 
               dataman.subscribe("timeMinute", watchface.timeMinute.widget, function(obj, value)
-                  local min = (value // 0x100) % 60
-                  lastMin = min
-                  obj:set { angle = min * 60 }
-                  watchface.timeHour.widget:set { angle = (lastHour * 300) + (min * 5) }
+                  lastMin = value // 0x100
+                  obj:set { angle = 3600 // 60 * lastMin }
+                  watchface.timeHour.widget:set { angle = (lastHour * 300) + (lastMin * 5) }
                   updateDate()
               end)
 
               dataman.subscribe("timeSecond", watchface.timeSecond.widget, function(obj, value)
-                  local sec = (value // 0x100) % 60
-                  obj:set { angle = sec * 60 }
+                  local sec = value // 0x100
+                  local secPos = 3600 // 60 * sec
+                  if secAnim then
+                      local okR = pcall(function()
+                          secAnim:set {
+                              start_value = secPos,
+                              end_value = secPos + 60,
+                              path = "linear",
+                              run = true,
+                          }
+                      end)
+                      if not okR then
+                          obj:set { angle = secPos }
+                      end
+                  else
+                      obj:set { angle = secPos }
+                  end
               end)
           end
 
           entry()
           """
 
-          combined = "-- Root\n" + root_lua + "\n\n-- Image\n" + image_lua + "\n\n-- Main\n" + main_body
-          with open(r"proj\app\lua\main.lua", "w", encoding="utf-8") as f:
-              f.write(combined)
+          combined = 'local lvgl = require("lvgl")\nlocal dataman = require("dataman")\n' + root_lua + "\n" + image_lua + "\n" + body_lua
+          open("proj/app/lua/main.lua", "w", encoding="utf-8").write(combined)
 
-          fprj = """<?xml version="1.0" encoding="utf-16" ?>
+          fprj = """<?xml version="1.0" encoding="utf-8" ?>
           <FaceProject DeviceType="462">
-              <Screen Title="Seiko 5 Orange" Bitmap="preview.png">
+              <Screen Title="Seiko 5 Orange Pro" Bitmap="preview.png">
                   <Widget Shape="34" Name="app_lua%2Fmain.lua" X="0" Y="0" Width="466" Height="466" Alpha="0" />
               </Screen>
           </FaceProject>
           """
-          with open(r"proj\Seiko5_Orange.fprj", "w", encoding="utf-16") as f:
-              f.write(fprj)
+          open("proj/seiko5_final.fprj", "w", encoding="utf-8").write(fprj)
           PYEOF
           python convert.py
 
@@ -163,14 +189,13 @@ jobs:
         shell: pwsh
         run: |
           $compiler = Get-ChildItem -Path easyface -Recurse -Include "Compiler.exe","compile.exe" | Select-Object -First 1
-          $fprjFull = (Resolve-Path "proj\Seiko5_Orange.fprj").Path
-          & $compiler.FullName -b $fprjFull output "Seiko5_Orange_CRISP_FINAL.face" 905950471
-          Copy-Item "output\*.face" "dist\" -Force -ErrorAction SilentlyContinue
-          Copy-Item "proj\output\*.face" "dist\" -Force -ErrorAction SilentlyContinue
-          Get-ChildItem "dist\"
+          & $compiler.FullName -b (Resolve-Path "proj\seiko5_final.fprj").Path output "Seiko5_Orange_FINAL_AUTO.face" 905950472
+          Get-ChildItem -Path "output","proj\output" -Include "*.face","*.bin" -Recurse -ErrorAction SilentlyContinue | Copy-Item -Destination dist -Force
+          Write-Host "=== Files in dist ==="
+          Get-ChildItem -Path dist
 
-      - name: Upload Seiko5_Orange_CRISP_FINAL artifact
+      - name: Upload Seiko 5 FINAL AUTO
         uses: actions/upload-artifact@v4
         with:
-          name: Seiko5_Orange_CRISP_FINAL
-          path: dist/Seiko5_Orange_CRISP_FINAL.face
+          name: Seiko5_Orange_FINAL_AUTO
+          path: dist/
