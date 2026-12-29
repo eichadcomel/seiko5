@@ -71,21 +71,18 @@ jobs:
             radius = R
           }):clear_flag(lvgl.FLAG.SCROLLABLE)
 
-          -- Minute ticks (60)
+          -- Minute ticks (60 crisp dot/pill markers using lvgl.Object)
           for i = 0, 59 do
             local ang = math.rad(i * 6 - 90)
             local isMajor = (i % 5 == 0)
-            local r1 = R - 8
-            local r2 = isMajor and (R - 22) or (R - 15)
-            local x1 = CX + math.floor(math.cos(ang) * r1 + 0.5)
-            local y1 = CY + math.floor(math.sin(ang) * r1 + 0.5)
-            local x2 = CX + math.floor(math.cos(ang) * r2 + 0.5)
-            local y2 = CY + math.floor(math.sin(ang) * r2 + 0.5)
-            lvgl.Line(scr, {
-              line_color = 0xF8F6EE,
-              line_width = isMajor and 4 or 2,
-              line_rounded = true,
-              points = { { x = x1, y = y1 }, { x = x2, y = y2 } }
+            local rt = R - 14
+            local sz = isMajor and 8 or 4
+            local tx = CX + math.floor(math.cos(ang) * rt + 0.5) - math.floor(sz / 2)
+            local ty = CY + math.floor(math.sin(ang) * rt + 0.5) - math.floor(sz / 2)
+            lvgl.Object(scr, {
+              x = tx, y = ty, w = sz, h = sz,
+              bg_color = 0xF8F6EE, bg_opa = lvgl.OPA(isMajor and 100 or 80),
+              border_width = 0, radius = math.floor(sz / 2)
             })
           end
 
@@ -97,7 +94,6 @@ jobs:
               local ix = CX + math.floor(math.cos(ang) * rIdx + 0.5)
               local iy = CY + math.floor(math.sin(ang) * rIdx + 0.5)
               if h == 0 then
-                -- 12 o'clock bold lume marker
                 lvgl.Object(scr, {
                   x = ix - 16, y = iy - 16, w = 32, h = 38,
                   bg_color = 0xF2F8E8, border_color = 0xDCE1E6, border_width = 3, radius = 6
@@ -143,42 +139,66 @@ jobs:
           })
 
           -- Clean Day-Date window at 3 o'clock
-          local winX = CX + 52
+          local winX = CX + 48
           local winY = CY - 18
           lvgl.Object(scr, {
-            x = winX, y = winY, w = 112, h = 36,
+            x = winX, y = winY, w = 114, h = 36,
             bg_color = 0xF7F7F4, border_color = 0xDCE1E6, border_width = 3, radius = 4
           })
           local dayLbl = lvgl.Label(scr, {
             text = "SUN",
             text_color = 0xCD2020,
-            x = winX + 6, y = winY + 8, w = 54
+            x = winX + 8, y = winY + 8, w = 54
           })
           local dateLbl = lvgl.Label(scr, {
             text = "29",
             text_color = 0x16181C,
-            x = winX + 68, y = winY + 8, w = 36
+            x = winX + 70, y = winY + 8, w = 36
           })
 
-          -- Hands (Hour, Minute, Second)
-          local hourLine = lvgl.Line(scr, { line_color = 0xF2F8E8, line_width = 12, line_rounded = true })
-          local minLine  = lvgl.Line(scr, { line_color = 0xF2F8E8, line_width = 8,  line_rounded = true })
-          local secLine  = lvgl.Line(scr, { line_color = 0xD2261C, line_width = 3,  line_rounded = true })
+          -- Helper: build a smooth solid hand out of overlapping lvgl.Object dots
+          local function makeHand(nDots, size, color, borderColor, borderW)
+            local dots = {}
+            for i = 1, nDots do
+              local o = lvgl.Object(scr, {
+                x = CX - math.floor(size / 2),
+                y = CY - math.floor(size / 2),
+                w = size, h = size,
+                bg_color = color,
+                bg_opa = lvgl.OPA(100),
+                border_width = borderW or 0,
+                border_color = borderColor or color,
+                radius = math.floor(size / 2)
+              })
+              o:clear_flag(lvgl.FLAG.SCROLLABLE)
+              dots[i] = o
+            end
+            return dots
+          end
+
+          local function positionHand(dots, deg, rStart, rEnd, size)
+            local a = math.rad(deg - 90)
+            local ca, sa = math.cos(a), math.sin(a)
+            local n = #dots
+            local half = math.floor(size / 2)
+            for i = 1, n do
+              local t = (n == 1) and 0 or ((i - 1) / (n - 1))
+              local r = rStart + (rEnd - rStart) * t
+              local px = CX + math.floor(ca * r + 0.5) - half
+              local py = CY + math.floor(sa * r + 0.5) - half
+              dots[i]:set({ x = px, y = py })
+            end
+          end
+
+          local hourDots = makeHand(14, 16, 0xF2F8E8, 0xDCE1E6, 2)
+          local minDots  = makeHand(20, 12, 0xF2F8E8, 0xDCE1E6, 2)
+          local secDots  = makeHand(22, 6,  0xD2261C, 0xD2261C, 0)
 
           -- Center pinion cap
           lvgl.Object(scr, {
-            x = CX - 10, y = CY - 10, w = 20, h = 20,
-            bg_color = 0xE8ECEF, border_color = 0x2A2D34, border_width = 3, radius = 10
+            x = CX - 11, y = CY - 11, w = 22, h = 22,
+            bg_color = 0xE8ECEF, border_color = 0x2A2D34, border_width = 3, radius = 11
           })
-
-          local function setHand(line, deg, len, tail)
-            local a = math.rad(deg - 90)
-            local ca, sa = math.cos(a), math.sin(a)
-            line:set_points({
-              { x = CX - math.floor(ca * tail + 0.5), y = CY - math.floor(sa * tail + 0.5) },
-              { x = CX + math.floor(ca * len + 0.5),  y = CY + math.floor(sa * len + 0.5) }
-            })
-          end
 
           local function updateClock()
             local t = os.date("*t")
@@ -188,23 +208,23 @@ jobs:
             local wday = t.wday or 1
             local day = t.day or 1
 
-            setHand(hourLine, hr * 30 + min * 0.5, math.floor(R * 0.52), 20)
-            setHand(minLine,  min * 6 + sec * 0.1, math.floor(R * 0.76), 24)
-            setHand(secLine,  sec * 6,             math.floor(R * 0.84), 40)
+            positionHand(hourDots, hr * 30 + min * 0.5, -14, math.floor(R * 0.52), 16)
+            positionHand(minDots,  min * 6 + sec * 0.1, -18, math.floor(R * 0.74), 12)
+            positionHand(secDots,  sec * 6,             -30, math.floor(R * 0.84), 6)
 
-            dayLbl:set_text(DAYS[wday] or "SUN")
+            pcall(function() dayLbl:set({ text = DAYS[wday] or "SUN" }) end)
+            pcall(function() dateLbl:set({ text = string.format("%02d", day) }) end)
             if wday == 1 then
-              dayLbl:set_style_text_color(0xCD2020, 0)
+              pcall(function() dayLbl:set({ text_color = 0xCD2020 }) end)
             elseif wday == 7 then
-              dayLbl:set_style_text_color(0x1858C4, 0)
+              pcall(function() dayLbl:set({ text_color = 0x1858C4 }) end)
             else
-              dayLbl:set_style_text_color(0x16181C, 0)
+              pcall(function() dayLbl:set({ text_color = 0x16181C }) end)
             end
-            dateLbl:set_text(string.format("%02d", day))
           end
 
           updateClock()
-          lvgl.Timer(updateClock, 1000)
+          pcall(function() lvgl.Timer(updateClock, 1000) end)
           '@
           Set-Content -Path "lua_proj\app\lua\main.lua" -Value $luaCode -Encoding UTF8
 
