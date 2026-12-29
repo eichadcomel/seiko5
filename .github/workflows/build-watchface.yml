@@ -1,4 +1,4 @@
-name: Build Seiko 5 Orange AUTO ONLY (Clean Run #19 Base)
+name: Build Seiko 5 Orange CRISP FINAL
 
 on:
   push:
@@ -24,7 +24,7 @@ jobs:
           Expand-Archive -Path "easyface.zip" -DestinationPath "easyface" -Force
           git clone --depth 1 https://github.com/m0tral/MiWatchLuaWatchfaces.git s
 
-      - name: Generate assets & main.lua (Exact Run #19 + Auto Sweep)
+      - name: Generate assets & main.lua (Crisp Run #19)
         shell: bash
         run: |
           python -m pip install -q pillow
@@ -101,13 +101,6 @@ jobs:
                   align = { type = lvgl.ALIGN.CENTER, x_ofs = 94, y_ofs = 0 },
               })
 
-              watchface.timeHour   = HandImage(root, "hand_hour.bin", pos.timeHour)
-              watchface.timeMinute = HandImage(root, "hand_minute.bin", pos.timeMinute)
-              watchface.timeSecond = HandImage(root, "hand_second.bin", pos.timeSecond)
-
-              local lastHour12 = 0
-              local lastMin    = 0
-
               local function updateDate()
                   local t = os.date("*t")
                   if t then
@@ -121,55 +114,29 @@ jobs:
               end
               updateDate()
 
-              local secAnim = nil
-              local okAnim, resAnim = pcall(function()
-                  return watchface.timeSecond.widget:Anim {
-                      run = false,
-                      start_value = 0,
-                      end_value = 60,
-                      duration = 1000,
-                      repeat_count = 1,
-                      path = "linear",
-                      exec_cb = function(obj, value)
-                          obj:set { angle = value }
-                      end
-                  }
-              end)
-              if okAnim and resAnim then
-                  secAnim = resAnim
-              end
+              watchface.timeHour   = HandImage(root, "hand_hour.bin", pos.timeHour)
+              watchface.timeMinute = HandImage(root, "hand_minute.bin", pos.timeMinute)
+              watchface.timeSecond = HandImage(root, "hand_second.bin", pos.timeSecond)
+
+              local lastHour = 0
+              local lastMin  = 0
 
               dataman.subscribe("timeHour", watchface.timeHour.widget, function(obj, value)
-                  lastHour12 = (value // 0x100) % 12
-                  obj:set { angle = (lastHour12 * 300) + (lastMin * 5) }
+                  lastHour = (value // 0x100) % 12
+                  obj:set { angle = (lastHour * 300) + (lastMin * 5) }
               end)
 
               dataman.subscribe("timeMinute", watchface.timeMinute.widget, function(obj, value)
                   local min = (value // 0x100) % 60
                   lastMin = min
                   obj:set { angle = min * 60 }
-                  watchface.timeHour.widget:set { angle = (lastHour12 * 300) + (min * 5) }
+                  watchface.timeHour.widget:set { angle = (lastHour * 300) + (min * 5) }
                   updateDate()
               end)
 
               dataman.subscribe("timeSecond", watchface.timeSecond.widget, function(obj, value)
                   local sec = (value // 0x100) % 60
-                  local secPos = sec * 60
-                  if secAnim then
-                      local okRun = pcall(function()
-                          secAnim:set {
-                              start_value = secPos,
-                              end_value = secPos + 60,
-                              path = "linear",
-                              run = true,
-                          }
-                      end)
-                      if not okRun then
-                          obj:set { angle = secPos }
-                      end
-                  else
-                      obj:set { angle = secPos }
-                  end
+                  obj:set { angle = sec * 60 }
               end)
           end
 
@@ -197,13 +164,13 @@ jobs:
         run: |
           $compiler = Get-ChildItem -Path easyface -Recurse -Include "Compiler.exe","compile.exe" | Select-Object -First 1
           $fprjFull = (Resolve-Path "proj\Seiko5_Orange.fprj").Path
-          & $compiler.FullName -b $fprjFull output "Seiko5_Orange_AUTO_ONLY.face" 905950470
+          & $compiler.FullName -b $fprjFull output "Seiko5_Orange_CRISP_FINAL.face" 905950471
           Copy-Item "output\*.face" "dist\" -Force -ErrorAction SilentlyContinue
           Copy-Item "proj\output\*.face" "dist\" -Force -ErrorAction SilentlyContinue
           Get-ChildItem "dist\"
 
-      - name: Upload Seiko5_Orange_AUTO_ONLY artifact
+      - name: Upload Seiko5_Orange_CRISP_FINAL artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Seiko5_Orange_AUTO_ONLY
-          path: dist/Seiko5_Orange_AUTO_ONLY.face
+          name: Seiko5_Orange_CRISP_FINAL
+          path: dist/Seiko5_Orange_CRISP_FINAL.face
