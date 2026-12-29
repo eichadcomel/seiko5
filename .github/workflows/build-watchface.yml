@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       device_type:
-        description: 'EasyFace DeviceType ID (default: 362 for 466x466 Watch S-series)'
+        description: 'EasyFace DeviceType ID'
         required: false
         default: '362'
 
@@ -26,49 +26,10 @@ jobs:
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile easyface.zip
           Expand-Archive -Path easyface.zip -DestinationPath easyface -Force
 
-      - name: Resize preview.png to 464x464
+      - name: Find Watch S5 DeviceType in EasyFace
         shell: pwsh
         run: |
-          Add-Type -AssemblyName System.Drawing
-          $srcPath = (Resolve-Path "images/preview.png").Path
-          $tmpPath = "$srcPath.tmp.png"
-          $src = [System.Drawing.Image]::FromFile($srcPath)
-          $bmp = New-Object System.Drawing.Bitmap(464, 464)
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-          $g.DrawImage($src, 0, 0, 464, 464)
-          $g.Dispose()
-          $src.Dispose()
-          $bmp.Save($tmpPath, [System.Drawing.Imaging.ImageFormat]::Png)
-          $bmp.Dispose()
-          Move-Item -Force $tmpPath $srcPath
-          Write-Host "Resized preview.png to 464x464!"
-
-      - name: Set numeric DeviceType
-        shell: pwsh
-        run: |
-          $dt = "${{ github.event.inputs.device_type }}"
-          if (-not $dt) { $dt = "362" }
-          $content = Get-Content "Seiko5_Orange.fprj" -Raw
-          $content = $content -replace 'DeviceType="[^"]+"', ('DeviceType="' + $dt + '"')
-          Set-Content -Path "Seiko5_Orange.fprj" -Value $content -Encoding UTF8
-          Write-Host "Set DeviceType to $dt"
-
-      - name: Run EasyFace Compiler
-        shell: pwsh
-        run: |
-          $compiler = Get-ChildItem -Path easyface -Recurse -Include "Compiler.exe","compile.exe" | Select-Object -First 1
-          New-Item -ItemType Directory -Force -Path output | Out-Null
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $fprjPath = (Resolve-Path "Seiko5_Orange.fprj").Path
-          $outPath = (Resolve-Path "output").Path
-          & $compiler.FullName -b $fprjPath $outPath "Seiko5_Orange.face" "905900001"
-          Get-ChildItem -Path . -Recurse -Include "*.face","*.bin","*.info" | Copy-Item -Destination dist -Force -ErrorAction SilentlyContinue
-          Write-Host "=== Files in dist ==="
-          Get-ChildItem -Path dist
-
-      - name: Upload compiled watchface artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Seiko5_Orange_WatchS5_Build
-          path: dist/
+          Get-ChildItem -Path easyface -Recurse | Select-Object FullName
+          Get-ChildItem -Path easyface -Recurse -Include "*.xml","*.json","*.txt","*.cfg","*.ini" | ForEach-Object {
+            Select-String -Path $_.FullName -Pattern "S5|S4|S3|362|466" -ErrorAction SilentlyContinue
+          } | Select-Object -First 40
