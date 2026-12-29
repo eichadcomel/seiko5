@@ -3,7 +3,7 @@
   <Screen Title="Seiko 5 Orange" Bitmap="preview.png">
     <Widget Shape="30" Name="DialBG" X="0" Y="0" Width="466" Height="466" Alpha="255" Visible_Src="0" Bitmap="dial_466.png" />
     <Widget Shape="31" Name="DayOfWeek" X="289" Y="218" Width="62" Height="30" Alpha="255" Visible_Src="0" Index_Src="1011" BitmapList="(0):day_0.png|(1):day_1.png|(2):day_2.png|(3):day_3.png|(4):day_4.png|(5):day_5.png|(6):day_6.png" />
-    <Widget Shape="32" Name="DateDay" X="354" Y="218" Width="38" Height="30" Alpha="255" Digits="2" Alignment="1" Spacing="0" Blanking="0" Visible_Src="0" Value_Src="1012" BitmapList="(0):date_0.png|(1):date_1.png|(2):date_2.png|(3):date_3.png|(4):date_4.png|(5):date_5.png|(6):date_6.png|(7):date_7.png|(8):date_8.png|(9):date_9.png" />
+    <Widget Shape="32" Name="DateDay" X="354" Y="218" Width="38" Height="30" Alpha="255" Digits="2" Alignment="1" Spacing="0" Blanking="0" Visible_Src="0" Value_Src="1012" BitmapList="date_0.png|date_1.png|date_2.png|date_3.png|date_4.png|date_5.png|date_6.png|date_7.png|date_8.png|date_9.png" />
     <Widget Shape="27" Name="HourHand" X="233" Y="233" Width="466" Height="466" Alpha="255" Visible_Src="0" Angle_Src="0811" Bitmap="hand_hour.png" />
     <Widget Shape="27" Name="MinuteHand" X="233" Y="233" Width="466" Height="466" Alpha="255" Visible_Src="0" Angle_Src="0911" Bitmap="hand_minute.png" />
     <Widget Shape="27" Name="SecondHand" X="233" Y="233" Width="466" Height="466" Alpha="255" Visible_Src="0" Angle_Src="1011" Bitmap="hand_second.png" />
