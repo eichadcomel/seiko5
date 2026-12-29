@@ -1,4 +1,4 @@
-name: Build Xiaomi Watch S5 Watchface (EasyFace)
+name: Build Xiaomi Watch S5 Lua Watchface
 
 on:
   push:
@@ -11,50 +11,235 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download EasyFace & Official MiWatchLuaWatchfaces
+      - name: Download latest m0tral/EasyFace Gen2 Compiler
         shell: pwsh
         run: |
           $release = Invoke-RestMethod -Uri "https://api.github.com/repos/m0tral/EasyFace/releases/latest"
           $asset = $release.assets | Where-Object { $_.name -match "EasyFace.*zip$" -or $_.name -match "Compiler.*zip$" } | Select-Object -First 1
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile easyface.zip
           Expand-Archive -Path easyface.zip -DestinationPath easyface -Force
-          git clone --depth 1 https://github.com/m0tral/MiWatchLuaWatchfaces.git lua_samples
 
-      - name: Inspect official MiWatchS3 sample & build test .face
+      - name: Build Seiko 5 Sports Orange LVGL Lua watchfaces (462 & 562)
         shell: pwsh
         run: |
+          Add-Type -AssemblyName System.Drawing
+          function Resize-Png($src, $dst, $w, $h) {
+            $s = [System.Drawing.Image]::FromFile((Resolve-Path $src).Path)
+            $b = New-Object System.Drawing.Bitmap($w, $h)
+            $g = [System.Drawing.Graphics]::FromImage($b)
+            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $g.DrawImage($s, 0, 0, $w, $h)
+            $g.Dispose(); $s.Dispose()
+            $b.Save($dst, [System.Drawing.Imaging.ImageFormat]::Png)
+            $b.Dispose()
+          }
+
           $compiler = Get-ChildItem -Path easyface -Recurse -Include "Compiler.exe","compile.exe" | Select-Object -First 1
-          New-Item -ItemType Directory -Force -Path output | Out-Null
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          New-Item -ItemType Directory -Force -Path "lua_proj\app\lua" | Out-Null
+          New-Item -ItemType Directory -Force -Path "lua_proj\images" | Out-Null
+          New-Item -ItemType Directory -Force -Path "lua_proj\output" | Out-Null
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
 
-          $s3dir = "lua_samples\MiWatchS3\DigitalTime"
-          Write-Host "=== Files in MiWatchS3/DigitalTime ==="
-          Get-ChildItem -Path $s3dir -Recurse | Select-Object FullName
+          $luaCode = @'
+          local lvgl = require("lvgl")
 
-          $fprj = Get-ChildItem -Path $s3dir -Filter "*.fprj" | Select-Object -First 1
-          if ($fprj) {
-            Write-Host "=== Official FPRJ ==="
-            Get-Content $fprj.FullName
-            # Build official sample as-is (362) and with 462
-            & $compiler.FullName -b $fprj.FullName (Resolve-Path "output").Path "Test_S3_362.face" "905999362"
-            $f462 = (Get-Content $fprj.FullName -Raw) -replace 'DeviceType="[^"]+"', 'DeviceType="462"'
-            $fprj462 = Join-Path $fprj.DirectoryName "test_462.fprj"
-            Set-Content -Path $fprj462 -Value $f462 -Encoding UTF8
-            & $compiler.FullName -b $fprj462 (Resolve-Path "output").Path "Test_S4_462.face" "905999462"
-          }
+          local W = lvgl.HOR_RES()
+          local H = lvgl.VER_RES()
+          local CX = math.floor(W / 2)
+          local CY = math.floor(H / 2)
+          local R = math.floor(math.min(W, H) / 2)
 
-          $lua = Get-ChildItem -Path $s3dir -Filter "*.lua" -Recurse | Select-Object -First 1
-          if ($lua) {
-            Write-Host "=== Official main.lua ==="
-            Get-Content $lua.FullName | Select-Object -First 80
-          }
+          local DAYS = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" }
 
-          Get-ChildItem -Path output -Include "*.face","*.bin" -Recurse | Copy-Item -Destination dist -Force -ErrorAction SilentlyContinue
+          local scr = lvgl.Object(nil, {
+            w = W, h = H,
+            bg_color = 0xE85D04,
+            bg_opa = lvgl.OPA(100),
+            border_width = 0,
+            pad_all = 0,
+            radius = R
+          })
+          scr:clear_flag(lvgl.FLAG.SCROLLABLE)
+
+          -- Subtle darker edge ring (edge-to-edge, no thick outer bezel)
+          lvgl.Object(scr, {
+            x = 0, y = 0, w = W, h = H,
+            bg_opa = lvgl.OPA(0),
+            border_width = 10,
+            border_color = 0x7A2A00,
+            border_opa = lvgl.OPA(70),
+            radius = R
+          }):clear_flag(lvgl.FLAG.SCROLLABLE)
+
+          -- Minute ticks (60)
+          for i = 0, 59 do
+            local ang = math.rad(i * 6 - 90)
+            local isMajor = (i % 5 == 0)
+            local r1 = R - 8
+            local r2 = isMajor and (R - 22) or (R - 15)
+            local x1 = CX + math.floor(math.cos(ang) * r1 + 0.5)
+            local y1 = CY + math.floor(math.sin(ang) * r1 + 0.5)
+            local x2 = CX + math.floor(math.cos(ang) * r2 + 0.5)
+            local y2 = CY + math.floor(math.sin(ang) * r2 + 0.5)
+            lvgl.Line(scr, {
+              line_color = 0xF8F6EE,
+              line_width = isMajor and 4 or 2,
+              line_rounded = true,
+              points = { { x = x1, y = y1 }, { x = x2, y = y2 } }
+            })
+          end
+
+          -- Applied luminous hour indices (skip 3 o'clock for Day-Date)
+          local rIdx = R - 52
+          for h = 0, 11 do
+            if h ~= 3 then
+              local ang = math.rad(h * 30 - 90)
+              local ix = CX + math.floor(math.cos(ang) * rIdx + 0.5)
+              local iy = CY + math.floor(math.sin(ang) * rIdx + 0.5)
+              if h == 0 then
+                -- 12 o'clock bold lume marker
+                lvgl.Object(scr, {
+                  x = ix - 16, y = iy - 16, w = 32, h = 38,
+                  bg_color = 0xF2F8E8, border_color = 0xDCE1E6, border_width = 3, radius = 6
+                })
+              elseif h == 6 or h == 9 then
+                local bw = (h == 6) and 20 or 36
+                local bh = (h == 6) and 36 or 20
+                lvgl.Object(scr, {
+                  x = ix - math.floor(bw/2), y = iy - math.floor(bh/2), w = bw, h = bh,
+                  bg_color = 0xF2F8E8, border_color = 0xDCE1E6, border_width = 3, radius = 5
+                })
+              else
+                lvgl.Object(scr, {
+                  x = ix - 14, y = iy - 14, w = 28, h = 28,
+                  bg_color = 0xF2F8E8, border_color = 0xDCE1E6, border_width = 3, radius = 14
+                })
+              end
+            end
+          end
+
+          -- Branding
+          lvgl.Label(scr, {
+            text = "SEIKO",
+            text_color = 0xFAF8F2,
+            x = CX - 42, y = CY - 102, w = 84,
+            text_align = lvgl.ALIGN.CENTER
+          })
+          lvgl.Object(scr, {
+            x = CX - 14, y = CY - 74, w = 28, h = 28,
+            bg_color = 0x202226, border_color = 0xE8ECEF, border_width = 2, radius = 6
+          })
+          lvgl.Label(scr, {
+            text = "5",
+            text_color = 0xFAF8F2,
+            x = CX - 14, y = CY - 70, w = 28,
+            text_align = lvgl.ALIGN.CENTER
+          })
+          lvgl.Label(scr, {
+            text = "AUTOMATIC",
+            text_color = 0x221A14,
+            x = CX - 60, y = CY + 74, w = 120,
+            text_align = lvgl.ALIGN.CENTER
+          })
+
+          -- Clean Day-Date window at 3 o'clock
+          local winX = CX + 52
+          local winY = CY - 18
+          lvgl.Object(scr, {
+            x = winX, y = winY, w = 112, h = 36,
+            bg_color = 0xF7F7F4, border_color = 0xDCE1E6, border_width = 3, radius = 4
+          })
+          local dayLbl = lvgl.Label(scr, {
+            text = "SUN",
+            text_color = 0xCD2020,
+            x = winX + 6, y = winY + 8, w = 54
+          })
+          local dateLbl = lvgl.Label(scr, {
+            text = "29",
+            text_color = 0x16181C,
+            x = winX + 68, y = winY + 8, w = 36
+          })
+
+          -- Hands (Hour, Minute, Second)
+          local hourLine = lvgl.Line(scr, { line_color = 0xF2F8E8, line_width = 12, line_rounded = true })
+          local minLine  = lvgl.Line(scr, { line_color = 0xF2F8E8, line_width = 8,  line_rounded = true })
+          local secLine  = lvgl.Line(scr, { line_color = 0xD2261C, line_width = 3,  line_rounded = true })
+
+          -- Center pinion cap
+          lvgl.Object(scr, {
+            x = CX - 10, y = CY - 10, w = 20, h = 20,
+            bg_color = 0xE8ECEF, border_color = 0x2A2D34, border_width = 3, radius = 10
+          })
+
+          local function setHand(line, deg, len, tail)
+            local a = math.rad(deg - 90)
+            local ca, sa = math.cos(a), math.sin(a)
+            line:set_points({
+              { x = CX - math.floor(ca * tail + 0.5), y = CY - math.floor(sa * tail + 0.5) },
+              { x = CX + math.floor(ca * len + 0.5),  y = CY + math.floor(sa * len + 0.5) }
+            })
+          end
+
+          local function updateClock()
+            local t = os.date("*t")
+            local sec = t.sec or 0
+            local min = t.min or 0
+            local hr  = (t.hour or 0) % 12
+            local wday = t.wday or 1
+            local day = t.day or 1
+
+            setHand(hourLine, hr * 30 + min * 0.5, math.floor(R * 0.52), 20)
+            setHand(minLine,  min * 6 + sec * 0.1, math.floor(R * 0.76), 24)
+            setHand(secLine,  sec * 6,             math.floor(R * 0.84), 40)
+
+            dayLbl:set_text(DAYS[wday] or "SUN")
+            if wday == 1 then
+              dayLbl:set_style_text_color(0xCD2020, 0)
+            elseif wday == 7 then
+              dayLbl:set_style_text_color(0x1858C4, 0)
+            else
+              dayLbl:set_style_text_color(0x16181C, 0)
+            end
+            dateLbl:set_text(string.format("%02d", day))
+          end
+
+          updateClock()
+          lvgl.Timer(updateClock, 1000)
+          '@
+          Set-Content -Path "lua_proj\app\lua\main.lua" -Value $luaCode -Encoding UTF8
+
+          # Build 1: DeviceType 462 (466x466)
+          Resize-Png "images\preview.png" "lua_proj\images\preview.png" 464 464
+          $fprj462 = @"
+          <?xml version="1.0" encoding="utf-8" ?>
+          <FaceProject DeviceType="462">
+            <Screen Title="Seiko 5 Orange" Bitmap="preview.png">
+              <Widget Shape="34" Name="app_lua%2Fmain.lua" X="0" Y="0" Width="466" Height="466" Alpha="0" />
+            </Screen>
+          </FaceProject>
+          "@
+          Set-Content -Path "lua_proj\seiko462.fprj" -Value $fprj462 -Encoding UTF8
+          & $compiler.FullName -b (Resolve-Path "lua_proj\seiko462.fprj").Path (Resolve-Path "lua_proj\output").Path "Seiko5_Orange_Lua_462.face" "905910462"
+
+          # Build 2: DeviceType 562 (480x480 native Watch S5)
+          Resize-Png "images\preview.png" "lua_proj\images\preview.png" 480 480
+          $fprj562 = @"
+          <?xml version="1.0" encoding="utf-8" ?>
+          <FaceProject DeviceType="562">
+            <Screen Title="Seiko 5 Orange" Bitmap="preview.png">
+              <Widget Shape="34" Name="app_lua%2Fmain.lua" X="0" Y="0" Width="480" Height="480" Alpha="0" />
+            </Screen>
+          </FaceProject>
+          "@
+          Set-Content -Path "lua_proj\seiko562.fprj" -Value $fprj562 -Encoding UTF8
+          & $compiler.FullName -b (Resolve-Path "lua_proj\seiko562.fprj").Path (Resolve-Path "lua_proj\output").Path "Seiko5_Orange_Lua_562.face" "905910562"
+
+          Get-ChildItem -Path "lua_proj\output" -Include "*.face","*.bin" -Recurse | Copy-Item -Destination dist -Force -ErrorAction SilentlyContinue
           Write-Host "=== Files in dist ==="
           Get-ChildItem -Path dist
 
-      - name: Upload test watchfaces
+      - name: Upload Lua watchfaces
         uses: actions/upload-artifact@v4
         with:
-          name: Seiko5_Orange_WatchS5_Build
+          name: Seiko5_Orange_Lua_WatchS5
           path: dist/
