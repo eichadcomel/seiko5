@@ -3,33 +3,17 @@ name: Build Xiaomi Watch S5 Watchface (EasyFace)
 on:
   push:
     branches: [ main, master ]
-  workflow_dispatch:
-    inputs:
-      device_type:
-        description: 'EasyFace DeviceType ID'
-        required: false
-        default: '362'
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download latest m0tral/EasyFace Gen2 Compiler
+      - name: Download EasyFace & Dump S5 DeviceType
         shell: pwsh
         run: |
           $release = Invoke-RestMethod -Uri "https://api.github.com/repos/m0tral/EasyFace/releases/latest"
           $asset = $release.assets | Where-Object { $_.name -match "EasyFace.*zip$" -or $_.name -match "Compiler.*zip$" } | Select-Object -First 1
-          Write-Host "Downloading $($asset.name)..."
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile easyface.zip
           Expand-Archive -Path easyface.zip -DestinationPath easyface -Force
-
-      - name: Find Watch S5 DeviceType in EasyFace
-        shell: pwsh
-        run: |
-          Get-ChildItem -Path easyface -Recurse | Select-Object FullName
-          Get-ChildItem -Path easyface -Recurse -Include "*.xml","*.json","*.txt","*.cfg","*.ini" | ForEach-Object {
-            Select-String -Path $_.FullName -Pattern "S5|S4|S3|362|466" -ErrorAction SilentlyContinue
-          } | Select-Object -First 40
+          python -c "import sqlite3,re; db=open('easyface/DeviceInfo.db','rb').read(); print('\n'.join(sorted(set(m.decode('ascii','ignore') for m in re.findall(rb'[ -~]{3,120}',db) if any(k in m.lower() for k in [b'watch',b's3',b's4',b's5',b'466',b'480'])))))"
+          python -c "import sqlite3; con=sqlite3.connect('easyface/DeviceInfo.db'); cur=con.cursor(); tbls=[r[0] for r in cur.execute(\"SELECT name FROM sqlite_master WHERE type='table'\")]; print('TABLES:',tbls); [print('---',t,[r for r in cur.execute(f'SELECT * FROM {t}') if any(k in str(r).lower() for k in ['s5','s4','s3','watch'])]) for t in tbls]"
